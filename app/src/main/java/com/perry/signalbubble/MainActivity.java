@@ -27,7 +27,9 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     LinearLayout col; EditText key; TextView keyMsg, overlayMsg, readerMsg, updMsg, stats, rows, gradeMsg;
     Button overlayBtn, readerBtn, startBtn, updBtn; Updater.Info lastInfo;
-    int saveGen; // bumped by "Remove key" so a slower, earlier "Save and test" cannot put the key back
+    // Shared by every instance of this screen (it can be recreated, e.g. on rotation), so a slower,
+    // earlier "Save and test" can never put the key back after "Remove key".
+    static final java.util.concurrent.atomic.AtomicInteger SAVE_GEN = new java.util.concurrent.atomic.AtomicInteger();
 
     int dp(float v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
     TextView text(String s, float sp, int color) { TextView t = new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color); t.setPadding(0, dp(4), 0, dp(4)); return t; }
@@ -64,7 +66,12 @@ public class MainActivity extends Activity {
         s1.addView(key);
         LinearLayout kr = new LinearLayout(this);
         kr.addView(button("Save and test", v -> saveKey()));
-        kr.addView(button("Remove key", v -> { saveGen++; Prefs.clearKey(this); key.setText(""); refresh(); }));
+        kr.addView(button("Remove key", v -> {
+            SAVE_GEN.incrementAndGet();
+            boolean ok = Prefs.clearKey(this);
+            key.setText(""); refresh();
+            if (!ok) { keyMsg.setText("Couldn't remove the key. Please try again."); keyMsg.setTextColor(BAD); }
+        }));
         s1.addView(kr);
         keyMsg = text("", 13, MUTED); s1.addView(keyMsg);
 
@@ -140,13 +147,13 @@ public class MainActivity extends Activity {
         String k = key.getText().toString().trim();
         if (k.isEmpty()) { keyMsg.setText("Paste a key first."); keyMsg.setTextColor(BAD); return; }
         keyMsg.setText("Testing the key…"); keyMsg.setTextColor(MUTED);
-        final int gen = ++saveGen;
+        final int gen = SAVE_GEN.incrementAndGet();
         new Thread(() -> {
             String err = null;
             try { Analyzer.fetch("EUR/USD", k, 300); } catch (Analyzer.ApiError e) { err = e.getMessage(); }
             final String e = err;
             ui.post(() -> {
-                if (gen != saveGen) return; // removed or re-saved meanwhile
+                if (gen != SAVE_GEN.get()) return; // removed or re-saved meanwhile
                 if (e == null) {
                     if (Prefs.setKey(this, k)) { keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
                     else { keyMsg.setText("The key works, but the phone couldn't store it securely. Try again."); keyMsg.setTextColor(BAD); }

@@ -67,7 +67,11 @@ jobs:
         run: |
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:SIGNING_PASSWORD
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks" KEYSTORE_PASSWORD="$SIGNING_PASSWORD" KEY_PASSWORD="$SIGNING_PASSWORD" KEY_ALIAS=signalbubble
-          export EXPECTED_CERT_SHA256=$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env SIGNING_PASSWORD -alias signalbubble | sha256sum | cut -d' ' -f1)
+          set -o pipefail
+          keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env SIGNING_PASSWORD -alias signalbubble -file "$RUNNER_TEMP/cert.der"
+          [ -s "$RUNNER_TEMP/cert.der" ] || { echo "::error::Could not export the signing certificate"; exit 1; }
+          export EXPECTED_CERT_SHA256=$(sha256sum "$RUNNER_TEMP/cert.der" | cut -d' ' -f1)
+          echo "$EXPECTED_CERT_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "::error::Bad certificate fingerprint"; exit 1; }
           echo "Signing certificate SHA-256: $EXPECTED_CERT_SHA256"
           ./gradlew --no-daemon :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "SignalBubble-1.0.${{ github.run_number }}.apk"

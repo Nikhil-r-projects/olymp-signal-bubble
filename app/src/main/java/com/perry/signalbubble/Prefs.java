@@ -23,7 +23,8 @@ public final class Prefs {
         String enc = SecureStore.encrypt(k.trim());
         return enc != null && p(c).edit().putString("tdKeyEnc", enc).remove("tdKey").commit();
     }
-    public static synchronized void clearKey(Context c) { p(c).edit().remove("tdKeyEnc").remove("tdKey").apply(); }
+    /** Returns true once the removal is written to disk. */
+    public static synchronized boolean clearKey(Context c) { return p(c).edit().remove("tdKeyEnc").remove("tdKey").commit(); }
     public static String lastSymbol(Context c) { return p(c).getString("lastSymbol", "EUR/USD"); }
     public static void setLastSymbol(Context c, String s) { p(c).edit().putString("lastSymbol", s).apply(); }
     public static int bubbleX(Context c) { return p(c).getInt("bx", -1); }
