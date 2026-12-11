@@ -12,11 +12,18 @@ public final class Prefs {
     public static synchronized String key(Context c) {
         SharedPreferences sp = p(c);
         String plain = sp.getString("tdKey", null);
-        if (plain != null) { setKey(c, plain); return plain.trim(); } // setKey removes the plain copy only once encrypted
+        if (plain != null) { migrate(sp, plain); return plain.trim(); }
         String enc = sp.getString("tdKeyEnc", null);
         if (enc == null) return "";
         String k = SecureStore.decrypt(enc);
         return k == null ? "" : k.trim();
+    }
+    /** Two separate commits: the plain copy is removed only after the encrypted copy is on disk.
+     *  If either commit fails, the plain copy is still there (in memory or on disk), so the next read retries. */
+    private static void migrate(SharedPreferences sp, String plain) {
+        String enc = SecureStore.encrypt(plain.trim());
+        if (enc == null || !sp.edit().putString("tdKeyEnc", enc).commit()) return;
+        sp.edit().remove("tdKey").commit();
     }
     /** Returns true only when the encrypted key was written. */
     public static synchronized boolean setKey(Context c, String k) {

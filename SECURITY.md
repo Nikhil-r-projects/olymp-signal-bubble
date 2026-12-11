@@ -23,7 +23,7 @@ There is no analytics, ads, crash reporting, tracking SDK or any other third-par
 - It never taps, types, scrolls or performs any action, and it ignores all accessibility events.
 - The raw screen text is used only to find the asset name and is then discarded; it is never stored or sent anywhere.
 - The detected asset name (for example `EUR/USD`) is kept as your last-used asset, sent to Twelve Data to fetch its candles, and written to your call log, exactly as if you had picked it from the list.
-- Exception: when the asset is an OTC one (for example `EUR/USD OTC`), the app gives NO TRADE straight away. Nothing is sent to Twelve Data and nothing is written to the call log.
+- Exception: when the asset on screen is an OTC one (for example `EUR/USD OTC` or an unsupported one like `AUD/CHF OTC`), the app gives NO TRADE straight away. Nothing is sent to Twelve Data and nothing is written to the call log.
 
 ## Updates
 - Downloaded only from this repo's own release files.

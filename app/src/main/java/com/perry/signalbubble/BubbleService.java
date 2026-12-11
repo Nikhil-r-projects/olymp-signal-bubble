@@ -21,6 +21,7 @@ public class BubbleService extends Service {
     static final String CH_RUN = "bubble", CH_CALLS = "calls";
     static final int GREEN = 0xFF34D399, BG = 0xF20B1220, CARD = 0xFF1F2937, MUTED = 0xFF9CA3AF, TXT = 0xFFE5E7EB;
     public static volatile boolean running;
+    private volatile boolean alive; // this instance only; a stale callback from a stopped instance must not render
 
     WindowManager wm; Handler ui; ExecutorService io;
     View bubble; WindowManager.LayoutParams bp;
@@ -40,7 +41,7 @@ public class BubbleService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
-        running = true;
+        running = true; alive = true;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         ui = new Handler(Looper.getMainLooper());
         io = Executors.newSingleThreadExecutor();
@@ -58,7 +59,7 @@ public class BubbleService extends Service {
     }
 
     @Override public void onDestroy() {
-        running = false;
+        running = false; alive = false;
         if (ui != null) ui.removeCallbacksAndMessages(null);
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) { }
         try { if (panelShown) wm.removeView(panel); } catch (Exception ignored) { }
@@ -232,6 +233,9 @@ public class BubbleService extends Service {
         if (h != null && Markets.STATUS.containsKey(h.symbol)) {
             symbol = h.symbol; otc = h.otc; Prefs.setLastSymbol(this, symbol);
             refreshAsset("Read from the screen: " + h.symbol + (h.otc ? " (OTC)" : "") + ". Wrong? Pick it above.");
+        } else if (h != null && h.otc) {
+            otc = true; // unsupported OTC asset: force NO TRADE rather than reusing the previous asset
+            refreshAsset("Screen shows " + h.symbol + " (OTC), which isn't supported. NO TRADE until you pick an asset.");
         } else if (h != null) refreshAsset("Screen shows " + h.symbol + ", which isn't supported. Using " + symbol + ".");
         else refreshAsset("Couldn't read the asset on screen. Pick it above.");
     }
@@ -247,7 +251,11 @@ public class BubbleService extends Service {
             try { r = Analyzer.analyze(this, sym, o, source); }
             catch (Exception e) { r = new Analyzer.Result(); r.error = "Something went wrong: " + e.getMessage(); }
             final Analyzer.Result res = r;
-            ui.post(() -> { busy = false; go.setEnabled(true); go.setText("Analyse"); render(res, source); });
+            ui.post(() -> {
+                // The service may have stopped (overlay permission revoked) while the request was in flight.
+                if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
+                busy = false; go.setEnabled(true); go.setText("Analyse"); render(res, source);
+            });
         });
     }
 
