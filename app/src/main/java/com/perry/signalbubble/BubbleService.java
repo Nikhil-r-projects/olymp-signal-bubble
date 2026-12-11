@@ -114,6 +114,7 @@ public class BubbleService extends Service {
         int sw = getResources().getDisplayMetrics().widthPixels;
         bp.x = Prefs.bubbleX(this) < 0 ? sw - size - dp(8) : Prefs.bubbleX(this);
         bp.y = Prefs.bubbleY(this);
+        v.setOnClickListener(x -> onTap()); // also reached by accessibility clicks (TalkBack, Switch Access)
         final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         v.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy; int ox, oy; boolean moved;
@@ -126,7 +127,7 @@ public class BubbleService extends Service {
                         moved = true; bp.x = (int) (ox + dx); bp.y = (int) (oy + dy); clampBubble();
                         wm.updateViewLayout(bubble, bp); if (panelShown) placePanel(); return true;
                     case MotionEvent.ACTION_UP:
-                        if (moved) Prefs.setBubble(BubbleService.this, bp.x, bp.y); else { view.performClick(); onTap(); }
+                        if (moved) Prefs.setBubble(BubbleService.this, bp.x, bp.y); else view.performClick(); // click listener runs onTap()
                         return true;
                 }
                 return false;

@@ -10,15 +10,16 @@ public final class Prefs {
     public static String key(Context c) {
         SharedPreferences sp = p(c);
         String plain = sp.getString("tdKey", null);
-        if (plain != null) { setKey(c, plain); sp.edit().remove("tdKey").apply(); return plain.trim(); }
+        if (plain != null) { setKey(c, plain); return plain.trim(); } // setKey removes the plain copy only once encrypted
         String enc = sp.getString("tdKeyEnc", null);
         if (enc == null) return "";
         String k = SecureStore.decrypt(enc);
         return k == null ? "" : k.trim();
     }
-    public static void setKey(Context c, String k) {
+    /** Returns true only when the encrypted key was written. */
+    public static boolean setKey(Context c, String k) {
         String enc = SecureStore.encrypt(k.trim());
-        if (enc != null) p(c).edit().putString("tdKeyEnc", enc).remove("tdKey").apply();
+        return enc != null && p(c).edit().putString("tdKeyEnc", enc).remove("tdKey").commit();
     }
     public static void clearKey(Context c) { p(c).edit().remove("tdKeyEnc").remove("tdKey").apply(); }
     public static String lastSymbol(Context c) { return p(c).getString("lastSymbol", "EUR/USD"); }

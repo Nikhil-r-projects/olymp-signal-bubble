@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
         s1.addView(key);
         LinearLayout kr = new LinearLayout(this);
         kr.addView(button("Save and test", v -> saveKey()));
-        kr.addView(button("Remove key", v -> { Prefs.clearKey(this); key.setText(""); refresh(); }));
+        kr.addView(button("Remove key", v -> { saveGen++; Prefs.clearKey(this); key.setText(""); refresh(); }));
         s1.addView(kr);
         keyMsg = text("", 13, MUTED); s1.addView(keyMsg);
 
@@ -139,12 +139,17 @@ public class MainActivity extends Activity {
         String k = key.getText().toString().trim();
         if (k.isEmpty()) { keyMsg.setText("Paste a key first."); keyMsg.setTextColor(BAD); return; }
         keyMsg.setText("Testing the key…"); keyMsg.setTextColor(MUTED);
+        final int gen = ++saveGen;
         new Thread(() -> {
             String err = null;
             try { Analyzer.fetch("EUR/USD", k, 300); } catch (Analyzer.ApiError e) { err = e.getMessage(); }
             final String e = err;
             ui.post(() -> {
-                if (e == null) { Prefs.setKey(this, k); keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
+                if (gen != saveGen) return; // removed or re-saved meanwhile
+                if (e == null) {
+                    if (Prefs.setKey(this, k)) { keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
+                    else { keyMsg.setText("The key works, but the phone couldn't store it securely. Try again."); keyMsg.setTextColor(BAD); }
+                }
                 else { keyMsg.setText("Not saved: " + e); keyMsg.setTextColor(BAD); }
             });
         }).start();

@@ -21,7 +21,8 @@ There is no analytics, ads, crash reporting, tracking SDK or any other third-par
 ## Screen reading (optional accessibility service)
 - Reads text only from Olymp Trade (`com.ticno.olymptrade`, `com.ticno.olymptrade.lite`), only when you tap the bubble or Watch runs. Every other app is ignored.
 - It never taps, types, scrolls or performs any action, and it ignores all accessibility events.
-- What it reads is used to find the asset name and is then discarded. It is never stored or sent anywhere.
+- The raw screen text is used only to find the asset name and is then discarded; it is never stored or sent anywhere.
+- The detected asset name (for example `EUR/USD`) is kept as your last-used asset, sent to Twelve Data to fetch its candles, and written to your call log, exactly as if you had picked it from the list.
 
 ## Updates
 - Downloaded only from this repo's own release files.
