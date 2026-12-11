@@ -13,6 +13,7 @@ public final class Prefs {
         SharedPreferences sp = p(c);
         String plain = sp.getString("tdKey", null);
         if (plain != null) { migrate(sp, plain); return plain.trim(); }
+        if (removePending) removePending = !sp.edit().remove("tdKey").commit();
         String enc = sp.getString("tdKeyEnc", null);
         if (enc == null) return "";
         String k = SecureStore.decrypt(enc);
@@ -23,8 +24,10 @@ public final class Prefs {
     private static void migrate(SharedPreferences sp, String plain) {
         String enc = SecureStore.encrypt(plain.trim());
         if (enc == null || !sp.edit().putString("tdKeyEnc", enc).commit()) return;
-        sp.edit().remove("tdKey").commit();
+        removePending = !sp.edit().remove("tdKey").commit();
     }
+    /** A failed removal can drop "tdKey" from memory while it stays on disk; retry it on every read until it sticks. */
+    private static boolean removePending;
     /** Returns true only when the encrypted key was written. */
     public static synchronized boolean setKey(Context c, String k) {
         String enc = SecureStore.encrypt(k.trim());
