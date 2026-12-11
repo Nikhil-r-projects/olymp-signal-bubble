@@ -8,7 +8,7 @@ Calls only: the app never taps anything in Olymp Trade and never places trades. 
 1. Open the latest release on this repo's Releases page on your phone and download `SignalBubble-1.0.N.apk`.
 2. Open it. Android asks to allow installs from your browser: allow, then Install.
 3. In the app: paste your free Twelve Data key (twelvedata.com), allow "display over other apps", tap **Start bubble**.
-4. Optional: turn on screen reading (Settings > Accessibility > Signal Bubble) so the bubble reads the asset name off the screen.
+4. In the bubble, pick the asset that's open in Olymp (it remembers your choice).
 
 ## Updates
 Every push to `main` builds a new signed APK and publishes it as a GitHub Release (`v1.0.<build>`). The app checks twice a day and shows a

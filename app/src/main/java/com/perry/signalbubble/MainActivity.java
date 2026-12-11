@@ -25,8 +25,8 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     static final int BG = 0xFF0B1220, CARD = 0xFF111827, TXT = 0xFFE5E7EB, MUTED = 0xFF9CA3AF, OK = 0xFF6EE7B7, BAD = 0xFFFCA5A5;
     final Handler ui = new Handler(Looper.getMainLooper());
-    LinearLayout col; EditText key; TextView keyMsg, overlayMsg, readerMsg, updMsg, stats, rows, gradeMsg;
-    Button overlayBtn, readerBtn, startBtn, updBtn; Updater.Info lastInfo;
+    LinearLayout col; EditText key; TextView keyMsg, overlayMsg, updMsg, stats, rows, gradeMsg;
+    Button overlayBtn, startBtn, updBtn; Updater.Info lastInfo;
 
     int dp(float v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
     TextView text(String s, float sp, int color) { TextView t = new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color); t.setPadding(0, dp(4), 0, dp(4)); return t; }
@@ -69,25 +69,19 @@ public class MainActivity extends Activity {
         overlayBtn = button("Allow display over other apps", v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         s2.addView(overlayBtn); overlayMsg = text("", 13, MUTED); s2.addView(overlayMsg);
 
-        // 3. optional screen reading
-        LinearLayout s3 = section("3. Optional: read the asset name from the screen");
-        s3.addView(text("Without this, you pick the asset in the bubble's list (it remembers your last choice). With it, the bubble reads the name written on the Olymp screen, such as EUR/USD, when you tap it. It only reads text at that moment; it never taps or types.\n\nIn Settings > Accessibility > Signal Bubble, turn it on. If Android says \"Restricted setting\", open Settings > Apps > Signal Bubble, tap ⋮ (top right) > Allow restricted settings, then try again.", 13, MUTED));
-        readerBtn = button("Open accessibility settings", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        s3.addView(readerBtn); readerMsg = text("", 13, MUTED); s3.addView(readerMsg);
-
         // 4. start
-        LinearLayout s4 = section("4. Start");
-        s4.addView(text("Start the bubble, then open Olymp Trade. Drag the bubble anywhere; tap it for a call. Turn on Watch in the bubble to check automatically right after every 5-minute candle closes: the tested edge only lasts about 60 seconds after the close. Most checks say NO TRADE; that's normal.", 13, MUTED));
+        LinearLayout s4 = section("3. Start");
+        s4.addView(text("Start the bubble, then open Olymp Trade. Drag the bubble anywhere. Tap it, check the asset name matches the one open in Olymp (tap the name to change it), and you get a call. Turn on Watch in the bubble to check automatically right after every 5-minute candle closes: the tested edge only lasts about 60 seconds after the close. Most checks say NO TRADE; that's normal.", 13, MUTED));
         startBtn = button("Start bubble", v -> toggleBubble()); s4.addView(startBtn);
 
         // 5. updates
-        LinearLayout s5 = section("5. Updates");
+        LinearLayout s5 = section("4. Updates");
         updMsg = text("This is version " + Updater.currentName(this) + ". The app checks for a new version twice a day and shows a notification. Installing still needs one tap from you: Android doesn't allow apps from outside the Play Store to update silently.", 13, MUTED);
         s5.addView(updMsg);
         updBtn = button("Check for updates", v -> checkUpdates()); s5.addView(updBtn);
 
         // 6. log
-        LinearLayout s6 = section("6. Your call log");
+        LinearLayout s6 = section("5. Your call log");
         stats = text("", 13, TXT); s6.addView(stats);
         LinearLayout r = new LinearLayout(this);
         r.addView(button("Grade waiting calls", v -> grade()));
@@ -110,7 +104,6 @@ public class MainActivity extends Activity {
         keyMsg.setText(k.isEmpty() ? "No key saved yet." : "A key is saved."); keyMsg.setTextColor(k.isEmpty() ? MUTED : OK);
         boolean ov = Settings.canDrawOverlays(this);
         overlayMsg.setText(ov ? "Allowed." : "Not allowed yet."); overlayMsg.setTextColor(ov ? OK : MUTED);
-        readerMsg.setText(ScreenReaderService.enabled() ? "Screen reading is on." : "Screen reading is off (optional).");
         startBtn.setText(BubbleService.running ? "Stop bubble" : "Start bubble");
         JSONArray log = CallLog.read(this); CallLog.Stats s = CallLog.stats(log);
         stats.setText(s.total + " checks logged, " + s.trades + " BUY/SELL calls. " +
