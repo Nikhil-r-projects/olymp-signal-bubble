@@ -90,7 +90,7 @@ public final class Updater {
     /** Blocking download to the app's cache, then hands it to Android's installer. Returns an error message or null. */
     public static String downloadAndInstall(Context c, String url) {
         if (url == null || !url.startsWith(DOWNLOAD_PREFIX)) return "Refused: that download isn't from the app's own GitHub releases.";
-        if (Build.VERSION.SDK_INT >= 26 && !c.getPackageManager().canRequestPackageInstalls()) {
+        if (!c.getPackageManager().canRequestPackageInstalls()) {
             c.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return "Allow \"Install unknown apps\" for Signal Bubble, come back, and tap Install again.";

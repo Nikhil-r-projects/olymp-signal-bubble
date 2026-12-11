@@ -81,6 +81,13 @@ public class BubbleService extends Service {
     static class BubbleView extends View {
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         boolean watching;
+        final Path arrow = new Path();
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            arrow.reset();
+            arrow.moveTo(w * .26f, h * .64f); arrow.lineTo(w * .44f, h * .46f); arrow.lineTo(w * .56f, h * .56f); arrow.lineTo(w * .74f, h * .36f);
+            arrow.moveTo(w * .62f, h * .36f); arrow.lineTo(w * .74f, h * .36f); arrow.lineTo(w * .74f, h * .48f);
+        }
+        @Override public boolean performClick() { return super.performClick(); }
         BubbleView(Context c) {
             super(c);
             fill.setColor(0xFF111827); ring.setColor(GREEN); ring.setStyle(Paint.Style.STROKE);
@@ -91,9 +98,7 @@ public class BubbleService extends Service {
             float w = getWidth(), h = getHeight(), r = Math.min(w, h) / 2f;
             ring.setStrokeWidth(r * 0.08f); line.setStrokeWidth(r * 0.12f);
             c.drawCircle(w / 2, h / 2, r * 0.92f, fill); c.drawCircle(w / 2, h / 2, r * 0.92f, ring);
-            Path p = new Path(); p.moveTo(w * .26f, h * .64f); p.lineTo(w * .44f, h * .46f); p.lineTo(w * .56f, h * .56f); p.lineTo(w * .74f, h * .36f);
-            p.moveTo(w * .62f, h * .36f); p.lineTo(w * .74f, h * .36f); p.lineTo(w * .74f, h * .48f);
-            c.drawPath(p, line);
+            c.drawPath(arrow, line);
             dot.setColor(watching ? GREEN : 0xFF6B7280); c.drawCircle(w * .82f, h * .18f, r * 0.14f, dot);
         }
     }

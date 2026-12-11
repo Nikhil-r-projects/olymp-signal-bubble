@@ -17,6 +17,7 @@
         android:label="Signal Bubble"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_rules"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:networkSecurityConfig="@xml/network_security"
         android:usesCleartextTraffic="false">
