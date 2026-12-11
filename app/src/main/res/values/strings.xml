@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_description">Lets the Signal Bubble read the asset name (for example EUR/USD) written on your screen when you tap the bubble. It only reads text at that moment. It never taps, types or does anything in other apps, and nothing it reads leaves your phone.</string>
+</resources>

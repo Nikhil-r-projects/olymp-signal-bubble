@@ -1,0 +1,68 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests (engine must match the Python engine)
+        run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Check signing secret
+        id: sign
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_PASSWORD" ]; then echo "ready=true" >> "$GITHUB_OUTPUT";
+          else echo "::warning::SIGNING_PASSWORD secret not set yet: building a test APK only, no release published."; echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build signed release APK
+        if: steps.sign.outputs.ready == 'true'
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:SIGNING_PASSWORD
+          export KEYSTORE_FILE="$RUNNER_TEMP/release.jks" KEYSTORE_PASSWORD="$SIGNING_PASSWORD" KEY_PASSWORD="$SIGNING_PASSWORD" KEY_ALIAS=signalbubble
+          ./gradlew --no-daemon :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "SignalBubble-1.0.${{ github.run_number }}.apk"
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Publish release
+        if: steps.sign.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          NOTES=$(git log -1 --pretty=%s)
+          gh release create "$TAG" "SignalBubble-1.0.${{ github.run_number }}.apk" \
+            --title "Signal Bubble $TAG" --notes "$NOTES" --latest
+
+      - name: Build test APK (no signing secret yet)
+        if: steps.sign.outputs.ready != 'true'
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "SignalBubble-TEST-ONLY-1.0.${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SignalBubble-apk
+          path: SignalBubble-*.apk

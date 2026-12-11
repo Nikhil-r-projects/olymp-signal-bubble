@@ -1,0 +1,19 @@
+package com.perry.signalbubble;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** App-private settings. The API key never leaves the phone except in requests to api.twelvedata.com. */
+public final class Prefs {
+    static SharedPreferences p(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
+    public static String key(Context c) { return p(c).getString("tdKey", "").trim(); }
+    public static void setKey(Context c, String k) { p(c).edit().putString("tdKey", k.trim()).apply(); }
+    public static String lastSymbol(Context c) { return p(c).getString("lastSymbol", "EUR/USD"); }
+    public static void setLastSymbol(Context c, String s) { p(c).edit().putString("lastSymbol", s).apply(); }
+    public static int bubbleX(Context c) { return p(c).getInt("bx", -1); }
+    public static int bubbleY(Context c) { return p(c).getInt("by", 400); }
+    public static void setBubble(Context c, int x, int y) { p(c).edit().putInt("bx", x).putInt("by", y).apply(); }
+    public static long lastUpdateCheck(Context c) { return p(c).getLong("lastUpd", 0); }
+    public static void setLastUpdateCheck(Context c, long t) { p(c).edit().putLong("lastUpd", t).apply(); }
+    private Prefs() {}
+}

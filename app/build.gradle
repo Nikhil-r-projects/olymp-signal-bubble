@@ -1,0 +1,47 @@
+plugins { id "com.android.application" }
+
+// versionCode comes from the CI run number so every release is newer than the last
+def ciBuild = (System.getenv("VERSION_CODE") ?: "1").toInteger()
+
+android {
+    namespace "com.perry.signalbubble"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.perry.signalbubble"
+        minSdk 26
+        targetSdk 35
+        versionCode ciBuild
+        versionName "1.0.${ciBuild}"
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv("KEYSTORE_FILE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv("KEYSTORE_FILE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint { abortOnError false }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+}
