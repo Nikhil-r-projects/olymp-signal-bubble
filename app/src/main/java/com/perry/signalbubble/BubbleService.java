@@ -27,7 +27,11 @@ public class BubbleService extends Service {
     ScrollView panel; WindowManager.LayoutParams pp; boolean panelShown;
     TextView clock, assetBtn, detected, out; LinearLayout list, resultBox; Switch watch; Button go;
     String symbol; boolean otc; long deadline; boolean busy; TextView deadlineView;
-    final Runnable ticker = new Runnable() { public void run() { tick(); ui.postDelayed(this, 1000); } };
+    final Runnable ticker = new Runnable() { public void run() {
+        // Stop everything (Watch included) if "display over other apps" is turned off while running.
+        if (!android.provider.Settings.canDrawOverlays(BubbleService.this)) { stopSelf(); return; }
+        tick(); ui.postDelayed(this, 1000);
+    } };
     final Runnable watcher = new Runnable() { public void run() { readAsset(false); runCheck("watch"); scheduleWatch(); } };
 
     @Override public IBinder onBind(Intent i) { return null; }

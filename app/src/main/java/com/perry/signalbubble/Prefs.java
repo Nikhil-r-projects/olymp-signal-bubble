@@ -6,8 +6,10 @@ import android.content.SharedPreferences;
 /** App-private settings. The API key never leaves the phone except in requests to api.twelvedata.com. */
 public final class Prefs {
     static SharedPreferences p(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
+    // key/setKey/clearKey are synchronized: a migration running on a worker thread finishes before
+    // "Remove key" runs, so removal can never be undone by it.
     /** The key is stored encrypted with an Android Keystore key (see SecureStore). Old plain values are migrated. */
-    public static String key(Context c) {
+    public static synchronized String key(Context c) {
         SharedPreferences sp = p(c);
         String plain = sp.getString("tdKey", null);
         if (plain != null) { setKey(c, plain); return plain.trim(); } // setKey removes the plain copy only once encrypted
@@ -17,11 +19,11 @@ public final class Prefs {
         return k == null ? "" : k.trim();
     }
     /** Returns true only when the encrypted key was written. */
-    public static boolean setKey(Context c, String k) {
+    public static synchronized boolean setKey(Context c, String k) {
         String enc = SecureStore.encrypt(k.trim());
         return enc != null && p(c).edit().putString("tdKeyEnc", enc).remove("tdKey").commit();
     }
-    public static void clearKey(Context c) { p(c).edit().remove("tdKeyEnc").remove("tdKey").apply(); }
+    public static synchronized void clearKey(Context c) { p(c).edit().remove("tdKeyEnc").remove("tdKey").apply(); }
     public static String lastSymbol(Context c) { return p(c).getString("lastSymbol", "EUR/USD"); }
     public static void setLastSymbol(Context c, String s) { p(c).edit().putString("lastSymbol", s).apply(); }
     public static int bubbleX(Context c) { return p(c).getInt("bx", -1); }
