@@ -212,10 +212,17 @@ public class BubbleService extends Service {
         showPanel(); readAsset(true); runCheck("button");
     }
 
-    /** The asset comes from the list (remembered between taps). Screen reading was removed: Play Protect blocks
-     *  side-loaded apps that use accessibility in some countries, including India. */
     void readAsset(boolean verbose) {
-        if (verbose) refreshAsset("Make sure this matches the asset open in Olymp. Tap it to change.");
+        if (!ScreenReaderService.enabled()) {
+            if (verbose) refreshAsset("Auto-read is off, so pick the asset above. You can turn on screen reading in the app.");
+            return;
+        }
+        AssetDetector.Hit h = ScreenReaderService.readAsset();
+        if (h != null && Markets.STATUS.containsKey(h.symbol)) {
+            symbol = h.symbol; otc = h.otc; Prefs.setLastSymbol(this, symbol);
+            refreshAsset("Read from the screen: " + h.symbol + (h.otc ? " (OTC)" : "") + ". Wrong? Pick it above.");
+        } else if (h != null) refreshAsset("Screen shows " + h.symbol + ", which isn't supported. Using " + symbol + ".");
+        else refreshAsset("Couldn't read the asset on screen. Pick it above.");
     }
 
     // ------------------------------------------------------------ calls
