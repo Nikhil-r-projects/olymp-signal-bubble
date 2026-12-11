@@ -255,9 +255,13 @@ public class BubbleService extends Service {
                 // The service may have stopped (overlay permission revoked) while the request was in flight.
                 if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
                 busy = false; go.setEnabled(true); go.setText("Analyse");
-                // The asset changed while this request was running (e.g. an OTC asset was detected):
-                // drop the stale result and check the current asset instead (OTC gives NO TRADE at once).
-                if (!sym.equals(symbol) || o != otc) { runCheck(source); return; }
+                // The asset changed while this request was running: drop the stale result. An OTC asset gets
+                // its NO TRADE at once (no network request); any other asset waits for the next tap or Watch tick.
+                if (!sym.equals(symbol) || o != otc) {
+                    if (otc) runCheck(source);
+                    else { resultBox.removeAllViews(); resultBox.addView(text("Asset changed to " + symbol + ". Tap Analyse for a fresh call.", 13, MUTED)); }
+                    return;
+                }
                 render(res, source);
             });
         });
