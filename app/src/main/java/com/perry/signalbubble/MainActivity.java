@@ -25,6 +25,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     static final int BG = 0xFF0B1220, CARD = 0xFF111827, TXT = 0xFFE5E7EB, MUTED = 0xFF9CA3AF, OK = 0xFF6EE7B7, BAD = 0xFFFCA5A5;
     final Handler ui = new Handler(Looper.getMainLooper());
+    boolean removeFailed; // keeps the "couldn't remove" warning across refreshes until removal succeeds
     LinearLayout col; EditText key; TextView keyMsg, overlayMsg, readerMsg, updMsg, stats, rows, gradeMsg;
     Button overlayBtn, readerBtn, startBtn, updBtn; Updater.Info lastInfo;
     // Shared by every instance of this screen (it can be recreated, e.g. on rotation), so a slower,
@@ -69,8 +70,7 @@ public class MainActivity extends Activity {
         kr.addView(button("Remove key", v -> {
             SAVE_GEN.incrementAndGet();
             boolean ok = Prefs.clearKey(this);
-            key.setText(""); refresh();
-            if (!ok) { keyMsg.setText("Couldn't remove the key. Please try again."); keyMsg.setTextColor(BAD); }
+            removeFailed = !ok; key.setText(""); refresh();
         }));
         s1.addView(kr);
         keyMsg = text("", 13, MUTED); s1.addView(keyMsg);
@@ -120,7 +120,8 @@ public class MainActivity extends Activity {
         String k = Prefs.key(this);
         if (!Integrity.genuine(this)) { keyMsg.setText("Warning: this copy of the app has been modified by someone else. Uninstall it and install the official version."); keyMsg.setTextColor(BAD); return; }
         if (key.getText().length() == 0 && !k.isEmpty()) key.setText(k);
-        keyMsg.setText(k.isEmpty() ? "No key saved yet." : "A key is saved."); keyMsg.setTextColor(k.isEmpty() ? MUTED : OK);
+        if (removeFailed && !k.isEmpty()) { keyMsg.setText("Couldn't remove the key. Please try again. To stop it working right away, delete it in your Twelve Data account."); keyMsg.setTextColor(BAD); }
+        else { removeFailed = false; keyMsg.setText(k.isEmpty() ? "No key saved yet." : "A key is saved."); keyMsg.setTextColor(k.isEmpty() ? MUTED : OK); }
         boolean ov = Settings.canDrawOverlays(this);
         overlayMsg.setText(ov ? "Allowed." : "Not allowed yet."); overlayMsg.setTextColor(ov ? OK : MUTED);
         readerMsg.setText(ScreenReaderService.enabled() ? "Screen reading is on." : "Screen reading is off (optional).");
@@ -155,7 +156,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 if (gen != SAVE_GEN.get()) return; // removed or re-saved meanwhile
                 if (e == null) {
-                    if (Prefs.setKey(this, k)) { keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
+                    if (Prefs.setKey(this, k)) { removeFailed = false; keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
                     else { keyMsg.setText("The key works, but the phone couldn't store it securely. Try again."); keyMsg.setTextColor(BAD); }
                 }
                 else { keyMsg.setText("Not saved: " + e); keyMsg.setTextColor(BAD); }

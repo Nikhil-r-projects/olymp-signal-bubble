@@ -88,7 +88,7 @@ public final class Updater {
     }
 
     /** Blocking download to the app's cache, then hands it to Android's installer. Returns an error message or null. */
-    public static String downloadAndInstall(Context c, String url) {
+    public static synchronized String downloadAndInstall(Context c, String url) {
         if (url == null || !url.startsWith(DOWNLOAD_PREFIX)) return "Refused: that download isn't from the app's own GitHub releases.";
         if (!c.getPackageManager().canRequestPackageInstalls()) {
             c.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()))
@@ -96,21 +96,25 @@ public final class Updater {
             return "Allow \"Install unknown apps\" for Signal Bubble, come back, and tap Install again.";
         }
         File dir = new File(c.getCacheDir(), "updates"); dir.mkdirs();
+        // Download to a private temp file; only a verified file is moved to update.apk (atomic rename),
+        // so the installer can never be handed a file that skipped the signer check.
         File apk = new File(dir, "update.apk");
+        File tmp = new File(dir, "download-" + System.nanoTime() + ".part");
         HttpURLConnection con = null;
         try {
             con = (HttpURLConnection) new URL(url).openConnection();
             con.setInstanceFollowRedirects(true); con.setConnectTimeout(15000); con.setReadTimeout(60000);
             if (con.getResponseCode() != 200) return "Download failed (" + con.getResponseCode() + ").";
-            try (InputStream in = con.getInputStream(); OutputStream out = new FileOutputStream(apk)) {
+            try (InputStream in = con.getInputStream(); OutputStream out = new FileOutputStream(tmp)) {
                 byte[] b = new byte[65536]; for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
             }
-        } catch (IOException e) { return "Download failed: " + e.getMessage();
+        } catch (IOException e) { tmp.delete(); return "Download failed: " + e.getMessage();
         } finally { if (con != null) con.disconnect(); }
-        if (!Integrity.sameSigner(c, apk.getAbsolutePath())) {
-            apk.delete();
+        if (!Integrity.sameSigner(c, tmp.getAbsolutePath())) {
+            tmp.delete();
             return "Refused: the downloaded file isn't signed with this app's key, so it may have been tampered with.";
         }
+        if (!tmp.renameTo(apk)) { tmp.delete(); return "Couldn't prepare the update file. Please try again."; }
         Uri uri = Uri.parse("content://" + c.getPackageName() + ".apk/update.apk");
         c.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
