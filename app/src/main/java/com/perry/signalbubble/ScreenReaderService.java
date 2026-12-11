@@ -15,6 +15,8 @@ import java.util.List;
  */
 public class ScreenReaderService extends AccessibilityService {
     static volatile ScreenReaderService instance;
+    /** The only apps whose screen text is ever read. Everything else (banking, chats, passwords) is skipped. */
+    static final java.util.Set<String> OLYMP = new java.util.HashSet<>(java.util.Arrays.asList("com.ticno.olymptrade", "com.ticno.olymptrade.lite"));
 
     @Override protected void onServiceConnected() { instance = this; }
     @Override public boolean onUnbind(android.content.Intent intent) { instance = null; return super.onUnbind(intent); }
@@ -35,10 +37,13 @@ public class ScreenReaderService extends AccessibilityService {
             for (AccessibilityWindowInfo w : ws) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 AccessibilityNodeInfo root = w.getRoot();
-                if (root == null || s.getPackageName().equals(String.valueOf(root.getPackageName()))) continue;
+                if (root == null || !OLYMP.contains(String.valueOf(root.getPackageName()))) continue;
                 walk(root, texts, weights, 0); any = true;
             }
-            if (!any) { AccessibilityNodeInfo root = s.getRootInActiveWindow(); if (root != null) walk(root, texts, weights, 0); }
+            if (!any) {
+                AccessibilityNodeInfo root = s.getRootInActiveWindow();
+                if (root != null && OLYMP.contains(String.valueOf(root.getPackageName()))) walk(root, texts, weights, 0);
+            }
         } catch (Exception ignored) { }
         return AssetDetector.best(texts, weights);
     }

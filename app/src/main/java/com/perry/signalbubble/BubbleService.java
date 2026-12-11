@@ -21,13 +21,18 @@ public class BubbleService extends Service {
     static final String CH_RUN = "bubble", CH_CALLS = "calls";
     static final int GREEN = 0xFF34D399, BG = 0xF20B1220, CARD = 0xFF1F2937, MUTED = 0xFF9CA3AF, TXT = 0xFFE5E7EB;
     public static volatile boolean running;
+    private volatile boolean alive; // this instance only; a stale callback from a stopped instance must not render
 
     WindowManager wm; Handler ui; ExecutorService io;
     View bubble; WindowManager.LayoutParams bp;
     ScrollView panel; WindowManager.LayoutParams pp; boolean panelShown;
     TextView clock, assetBtn, detected, out; LinearLayout list, resultBox; Switch watch; Button go;
     String symbol; boolean otc; long deadline; boolean busy; TextView deadlineView;
-    final Runnable ticker = new Runnable() { public void run() { tick(); ui.postDelayed(this, 1000); } };
+    final Runnable ticker = new Runnable() { public void run() {
+        // Stop everything (Watch included) if "display over other apps" is turned off while running.
+        if (!android.provider.Settings.canDrawOverlays(BubbleService.this)) { stopSelf(); return; }
+        tick(); ui.postDelayed(this, 1000);
+    } };
     final Runnable watcher = new Runnable() { public void run() { readAsset(false); runCheck("watch"); scheduleWatch(); } };
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -36,12 +41,13 @@ public class BubbleService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
-        running = true;
+        running = true; alive = true;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         ui = new Handler(Looper.getMainLooper());
         io = Executors.newSingleThreadExecutor();
         symbol = Prefs.lastSymbol(this);
         startInForeground();
+        if (!android.provider.Settings.canDrawOverlays(this)) { stopSelf(); return; }
         buildBubble(); buildPanel();
         ui.post(ticker);
         Updater.checkInBackground(this, false);
@@ -53,11 +59,11 @@ public class BubbleService extends Service {
     }
 
     @Override public void onDestroy() {
-        running = false;
-        ui.removeCallbacksAndMessages(null);
+        running = false; alive = false;
+        if (ui != null) ui.removeCallbacksAndMessages(null);
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) { }
         try { if (panelShown) wm.removeView(panel); } catch (Exception ignored) { }
-        io.shutdownNow();
+        if (io != null) io.shutdownNow();
         super.onDestroy();
     }
 
@@ -80,6 +86,13 @@ public class BubbleService extends Service {
     static class BubbleView extends View {
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG);
         boolean watching;
+        final Path arrow = new Path();
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            arrow.reset();
+            arrow.moveTo(w * .26f, h * .64f); arrow.lineTo(w * .44f, h * .46f); arrow.lineTo(w * .56f, h * .56f); arrow.lineTo(w * .74f, h * .36f);
+            arrow.moveTo(w * .62f, h * .36f); arrow.lineTo(w * .74f, h * .36f); arrow.lineTo(w * .74f, h * .48f);
+        }
+        @Override public boolean performClick() { return super.performClick(); }
         BubbleView(Context c) {
             super(c);
             fill.setColor(0xFF111827); ring.setColor(GREEN); ring.setStyle(Paint.Style.STROKE);
@@ -90,9 +103,7 @@ public class BubbleService extends Service {
             float w = getWidth(), h = getHeight(), r = Math.min(w, h) / 2f;
             ring.setStrokeWidth(r * 0.08f); line.setStrokeWidth(r * 0.12f);
             c.drawCircle(w / 2, h / 2, r * 0.92f, fill); c.drawCircle(w / 2, h / 2, r * 0.92f, ring);
-            Path p = new Path(); p.moveTo(w * .26f, h * .64f); p.lineTo(w * .44f, h * .46f); p.lineTo(w * .56f, h * .56f); p.lineTo(w * .74f, h * .36f);
-            p.moveTo(w * .62f, h * .36f); p.lineTo(w * .74f, h * .36f); p.lineTo(w * .74f, h * .48f);
-            c.drawPath(p, line);
+            c.drawPath(arrow, line);
             dot.setColor(watching ? GREEN : 0xFF6B7280); c.drawCircle(w * .82f, h * .18f, r * 0.14f, dot);
         }
     }
@@ -108,6 +119,7 @@ public class BubbleService extends Service {
         int sw = getResources().getDisplayMetrics().widthPixels;
         bp.x = Prefs.bubbleX(this) < 0 ? sw - size - dp(8) : Prefs.bubbleX(this);
         bp.y = Prefs.bubbleY(this);
+        v.setOnClickListener(x -> onTap()); // also reached by accessibility clicks (TalkBack, Switch Access)
         final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         v.setOnTouchListener(new View.OnTouchListener() {
             float sx, sy; int ox, oy; boolean moved;
@@ -120,7 +132,7 @@ public class BubbleService extends Service {
                         moved = true; bp.x = (int) (ox + dx); bp.y = (int) (oy + dy); clampBubble();
                         wm.updateViewLayout(bubble, bp); if (panelShown) placePanel(); return true;
                     case MotionEvent.ACTION_UP:
-                        if (moved) Prefs.setBubble(BubbleService.this, bp.x, bp.y); else { view.performClick(); onTap(); }
+                        if (moved) Prefs.setBubble(BubbleService.this, bp.x, bp.y); else view.performClick(); // click listener runs onTap()
                         return true;
                 }
                 return false;
@@ -221,6 +233,9 @@ public class BubbleService extends Service {
         if (h != null && Markets.STATUS.containsKey(h.symbol)) {
             symbol = h.symbol; otc = h.otc; Prefs.setLastSymbol(this, symbol);
             refreshAsset("Read from the screen: " + h.symbol + (h.otc ? " (OTC)" : "") + ". Wrong? Pick it above.");
+        } else if (h != null && h.otc) {
+            otc = true; // unsupported OTC asset: force NO TRADE rather than reusing the previous asset
+            refreshAsset("Screen shows " + h.symbol + " (OTC), which isn't supported. NO TRADE until you pick an asset.");
         } else if (h != null) refreshAsset("Screen shows " + h.symbol + ", which isn't supported. Using " + symbol + ".");
         else refreshAsset("Couldn't read the asset on screen. Pick it above.");
     }
@@ -236,7 +251,19 @@ public class BubbleService extends Service {
             try { r = Analyzer.analyze(this, sym, o, source); }
             catch (Exception e) { r = new Analyzer.Result(); r.error = "Something went wrong: " + e.getMessage(); }
             final Analyzer.Result res = r;
-            ui.post(() -> { busy = false; go.setEnabled(true); go.setText("Analyse"); render(res, source); });
+            ui.post(() -> {
+                // The service may have stopped (overlay permission revoked) while the request was in flight.
+                if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
+                busy = false; go.setEnabled(true); go.setText("Analyse");
+                // The asset changed while this request was running: drop the stale result. An OTC asset gets
+                // its NO TRADE at once (no network request); any other asset waits for the next tap or Watch tick.
+                if (!sym.equals(symbol) || o != otc) {
+                    if (otc) runCheck(source);
+                    else { resultBox.removeAllViews(); resultBox.addView(text("Asset changed to " + symbol + ". Tap Analyse for a fresh call.", 13, MUTED)); }
+                    return;
+                }
+                render(res, source);
+            });
         });
     }
 

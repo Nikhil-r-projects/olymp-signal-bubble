@@ -3,18 +3,22 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
+# Read-only by default. Only the release job (never run for pull requests) can write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -23,6 +27,41 @@ jobs:
 
       - name: Unit tests (engine must match the Python engine)
         run: ./gradlew --no-daemon :app:testDebugUnitTest
+
+      - name: Android lint
+        run: ./gradlew --no-daemon :app:lintDebug || { cat app/build/reports/lint.txt; exit 1; }
+
+      - name: Show lint findings
+        if: always()
+        run: cat app/build/reports/lint.txt 2>/dev/null || true
+
+      - name: Build test APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          ./gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "SignalBubble-TEST-ONLY-1.0.${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SignalBubble-test-apk
+          path: SignalBubble-*.apk
+
+  release:
+    needs: test
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Check signing secret
         id: sign
@@ -58,6 +97,12 @@ jobs:
         run: |
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:SIGNING_PASSWORD
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks" KEYSTORE_PASSWORD="$SIGNING_PASSWORD" KEY_PASSWORD="$SIGNING_PASSWORD" KEY_ALIAS=signalbubble
+          set -o pipefail
+          keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env SIGNING_PASSWORD -alias signalbubble -file "$RUNNER_TEMP/cert.der"
+          [ -s "$RUNNER_TEMP/cert.der" ] || { echo "::error::Could not export the signing certificate"; exit 1; }
+          export EXPECTED_CERT_SHA256=$(sha256sum "$RUNNER_TEMP/cert.der" | cut -d' ' -f1)
+          echo "$EXPECTED_CERT_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "::error::Bad certificate fingerprint"; exit 1; }
+          echo "Signing certificate SHA-256: $EXPECTED_CERT_SHA256"
           ./gradlew --no-daemon :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "SignalBubble-1.0.${{ github.run_number }}.apk"
           rm -f "$RUNNER_TEMP/release.jks"
@@ -72,15 +117,8 @@ jobs:
           gh release create "$TAG" "SignalBubble-1.0.${{ github.run_number }}.apk" \
             --title "Signal Bubble $TAG" --notes "$NOTES" --latest
 
-      - name: Build test APK (no signing secret yet)
-        if: steps.sign.outputs.ready != 'true'
-        env:
-          VERSION_CODE: ${{ github.run_number }}
-        run: |
-          ./gradlew --no-daemon :app:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "SignalBubble-TEST-ONLY-1.0.${{ github.run_number }}.apk"
-
       - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.ready == 'true'
         with:
           name: SignalBubble-apk
           path: SignalBubble-*.apk

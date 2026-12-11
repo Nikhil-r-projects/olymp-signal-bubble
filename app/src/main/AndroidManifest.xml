@@ -9,14 +9,18 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
-        <package android:name="com.olymptrade.android" />
+        <package android:name="com.ticno.olymptrade" />
+        <package android:name="com.ticno.olymptrade.lite" />
     </queries>
 
     <application
         android:label="Signal Bubble"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:dataExtractionRules="@xml/data_rules"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        android:networkSecurityConfig="@xml/network_security"
+        android:usesCleartextTraffic="false">
 
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

@@ -25,8 +25,12 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     static final int BG = 0xFF0B1220, CARD = 0xFF111827, TXT = 0xFFE5E7EB, MUTED = 0xFF9CA3AF, OK = 0xFF6EE7B7, BAD = 0xFFFCA5A5;
     final Handler ui = new Handler(Looper.getMainLooper());
+    boolean removeFailed; // keeps the "couldn't remove" warning across refreshes until removal succeeds
     LinearLayout col; EditText key; TextView keyMsg, overlayMsg, readerMsg, updMsg, stats, rows, gradeMsg;
     Button overlayBtn, readerBtn, startBtn, updBtn; Updater.Info lastInfo;
+    // Shared by every instance of this screen (it can be recreated, e.g. on rotation), so a slower,
+    // earlier "Save and test" can never put the key back after "Remove key".
+    static final java.util.concurrent.atomic.AtomicInteger SAVE_GEN = new java.util.concurrent.atomic.AtomicInteger();
 
     int dp(float v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
     TextView text(String s, float sp, int color) { TextView t = new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color); t.setPadding(0, dp(4), 0, dp(4)); return t; }
@@ -42,6 +46,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         getWindow().setStatusBarColor(BG);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE); // hides the key from screenshots and the recent-apps preview
         ScrollView sv = new ScrollView(this); sv.setBackgroundColor(BG);
         col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(16), dp(20), dp(16), dp(40));
         sv.addView(col); setContentView(sv);
@@ -54,13 +59,20 @@ public class MainActivity extends Activity {
 
         // 1. key
         LinearLayout s1 = section("1. Market data key");
-        s1.addView(text("Live 5-minute candles come from Twelve Data, the feed the strategy was tested on. Sign up free at twelvedata.com, copy your API key from the dashboard and paste it here. It stays on this phone.", 13, MUTED));
+        s1.addView(text("Live 5-minute candles come from Twelve Data, the feed the strategy was tested on. Sign up free at twelvedata.com, copy your API key from the dashboard and paste it here. It's stored encrypted and only ever sent to Twelve Data.", 13, MUTED));
         Button site = button("Open twelvedata.com", v -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://twelvedata.com/pricing"))));
         s1.addView(site);
         key = new EditText(this); key.setHint("Twelve Data API key"); key.setTextColor(TXT); key.setHintTextColor(MUTED);
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); key.setSingleLine(true);
         s1.addView(key);
-        s1.addView(button("Save and test", v -> saveKey()));
+        LinearLayout kr = new LinearLayout(this);
+        kr.addView(button("Save and test", v -> saveKey()));
+        kr.addView(button("Remove key", v -> {
+            SAVE_GEN.incrementAndGet();
+            boolean ok = Prefs.clearKey(this);
+            removeFailed = !ok; key.setText(""); refresh();
+        }));
+        s1.addView(kr);
         keyMsg = text("", 13, MUTED); s1.addView(keyMsg);
 
         // 2. overlay permission
@@ -106,8 +118,10 @@ public class MainActivity extends Activity {
 
     void refresh() {
         String k = Prefs.key(this);
+        if (!Integrity.genuine(this)) { keyMsg.setText("Warning: this copy of the app has been modified by someone else. Uninstall it and install the official version."); keyMsg.setTextColor(BAD); return; }
         if (key.getText().length() == 0 && !k.isEmpty()) key.setText(k);
-        keyMsg.setText(k.isEmpty() ? "No key saved yet." : "A key is saved."); keyMsg.setTextColor(k.isEmpty() ? MUTED : OK);
+        if (removeFailed && !k.isEmpty()) { keyMsg.setText("Couldn't remove the key. Please try again. To stop it working right away, delete it in your Twelve Data account."); keyMsg.setTextColor(BAD); }
+        else { removeFailed = false; keyMsg.setText(k.isEmpty() ? "No key saved yet." : "A key is saved."); keyMsg.setTextColor(k.isEmpty() ? MUTED : OK); }
         boolean ov = Settings.canDrawOverlays(this);
         overlayMsg.setText(ov ? "Allowed." : "Not allowed yet."); overlayMsg.setTextColor(ov ? OK : MUTED);
         readerMsg.setText(ScreenReaderService.enabled() ? "Screen reading is on." : "Screen reading is off (optional).");
@@ -121,7 +135,8 @@ public class MainActivity extends Activity {
             JSONObject o = log.optJSONObject(i); if (o == null) continue;
             String call = o.optString("call");
             if (call.equals("NO TRADE") && o.optString("missed_call").isEmpty() && n > 10) continue;
-            sb.append(o.optString("bar_time").substring(5, 16)).append("  ").append(o.optString("symbol")).append("  ")
+            String bt = o.optString("bar_time");
+            sb.append(bt.length() >= 16 ? bt.substring(5, 16) : bt).append("  ").append(o.optString("symbol")).append("  ")
               .append(call).append(o.optString("missed_call").isEmpty() ? "" : " (missed " + o.optString("missed_call") + ")")
               .append(call.equals("NO TRADE") ? "" : "  " + (o.optString("fixed_time_result").isEmpty() ? "waiting" : o.optString("fixed_time_result"))).append('\n');
             n++;
@@ -133,12 +148,17 @@ public class MainActivity extends Activity {
         String k = key.getText().toString().trim();
         if (k.isEmpty()) { keyMsg.setText("Paste a key first."); keyMsg.setTextColor(BAD); return; }
         keyMsg.setText("Testing the key…"); keyMsg.setTextColor(MUTED);
+        final int gen = SAVE_GEN.incrementAndGet();
         new Thread(() -> {
             String err = null;
             try { Analyzer.fetch("EUR/USD", k, 300); } catch (Analyzer.ApiError e) { err = e.getMessage(); }
             final String e = err;
             ui.post(() -> {
-                if (e == null) { Prefs.setKey(this, k); keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
+                if (gen != SAVE_GEN.get()) return; // removed or re-saved meanwhile
+                if (e == null) {
+                    if (Prefs.setKey(this, k)) { removeFailed = false; keyMsg.setText("Saved. The key works."); keyMsg.setTextColor(OK); }
+                    else { keyMsg.setText("The key works, but the phone couldn't store it securely. Try again."); keyMsg.setTextColor(BAD); }
+                }
                 else { keyMsg.setText("Not saved: " + e); keyMsg.setTextColor(BAD); }
             });
         }).start();
@@ -149,7 +169,7 @@ public class MainActivity extends Activity {
         if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "First allow display over other apps (step 2).", Toast.LENGTH_LONG).show(); return; }
         startForegroundService(new Intent(this, BubbleService.class));
         ui.postDelayed(this::refresh, 300);
-        Intent olymp = getPackageManager().getLaunchIntentForPackage("com.olymptrade.android");
+        Intent olymp = getPackageManager().getLaunchIntentForPackage("com.ticno.olymptrade");
         Toast.makeText(this, olymp != null ? "Bubble on. Opening Olymp Trade…" : "Bubble on. Now open Olymp Trade.", Toast.LENGTH_LONG).show();
         if (olymp != null) startActivity(olymp);
     }

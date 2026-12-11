@@ -83,6 +83,7 @@ public final class Analyzer {
             r.call.reasons.add("This is an OTC asset. OTC prices are made by Olymp Trade itself (often at weekends), not by the real market, so live market data can't read them. The engine was never tested on OTC.");
             return r;
         }
+        if (!Integrity.genuine(ctx)) { r.errorCode = "TAMPERED"; r.error = "This copy of the app has been modified by someone else. Uninstall it and install the official version from the GitHub Releases page."; return r; }
         String key = Prefs.key(ctx);
         if (key.isEmpty()) { r.errorCode = "NO_KEY"; r.error = "Add your free Twelve Data API key in the app first."; return r; }
         List<Engine.Bar> raw;

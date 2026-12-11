@@ -13,7 +13,11 @@ android {
         targetSdk 35
         versionCode ciBuild
         versionName "1.0.${ciBuild}"
+        // SHA-256 of the release signing certificate, injected by CI. Empty in local/test builds (check skipped).
+        buildConfigField "String", "EXPECTED_CERT_SHA256", "\"${System.getenv("EXPECTED_CERT_SHA256") ?: ""}\""
     }
+
+    buildFeatures { buildConfig true }
 
     signingConfigs {
         release {
@@ -29,7 +33,9 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true          // R8: shrinks and obfuscates the code
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             signingConfig System.getenv("KEYSTORE_FILE") ? signingConfigs.release : signingConfigs.debug
         }
     }
@@ -39,7 +45,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    lint { abortOnError false }
+    lint {
+        abortOnError true          // CI fails on lint errors
+        checkReleaseBuilds true
+        warningsAsErrors false
+        disable "OldTargetApi", "GradleDependency", "SetTextI18n", "HardcodedText"
+        textReport true
+        textOutput file("build/reports/lint.txt")
+    }
 }
 
 dependencies {
