@@ -29,8 +29,26 @@ jobs:
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          if [ -n "$SIGNING_PASSWORD" ]; then echo "ready=true" >> "$GITHUB_OUTPUT";
-          else echo "::warning::SIGNING_PASSWORD secret not set yet: building a test APK only, no release published."; echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "${#SIGNING_PASSWORD}" -ge 12 ]; then echo "ready=true" >> "$GITHUB_OUTPUT";
+          else echo "::warning::SIGNING_PASSWORD secret missing or shorter than 12 characters: building a test APK only, no release published."; echo "ready=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Create the signing key on the first signed build
+        if: steps.sign.outputs.ready == 'true' && hashFiles('signing/release.jks.enc') == ''
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          # A random key made here, encrypted with your SIGNING_PASSWORD secret and saved in the repo.
+          # Every later build reuses it, so updates install over the old app.
+          mkdir -p signing
+          keytool -genkeypair -keystore "$RUNNER_TEMP/new.jks" -storetype PKCS12 -alias signalbubble -keyalg RSA -keysize 3072 \
+            -validity 10000 -storepass:env SIGNING_PASSWORD -keypass:env SIGNING_PASSWORD -dname "CN=Signal Bubble"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$RUNNER_TEMP/new.jks" -out signing/release.jks.enc -pass env:SIGNING_PASSWORD
+          rm -f "$RUNNER_TEMP/new.jks"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add signing/release.jks.enc
+          git commit -m "Add encrypted app signing key [skip ci]"
+          git push origin HEAD:${GITHUB_REF_NAME}
 
       - name: Build signed release APK
         if: steps.sign.outputs.ready == 'true'

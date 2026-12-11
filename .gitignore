@@ -2,6 +2,6 @@
 build/
 local.properties
 *.jks
-!signing/release.jks.enc
 *.keystore
 .idea/
+!signing/release.jks.enc
