@@ -42,6 +42,7 @@ public class BubbleService extends Service {
         io = Executors.newSingleThreadExecutor();
         symbol = Prefs.lastSymbol(this);
         startInForeground();
+        if (!android.provider.Settings.canDrawOverlays(this)) { stopSelf(); return; }
         buildBubble(); buildPanel();
         ui.post(ticker);
         Updater.checkInBackground(this, false);
@@ -54,10 +55,10 @@ public class BubbleService extends Service {
 
     @Override public void onDestroy() {
         running = false;
-        ui.removeCallbacksAndMessages(null);
+        if (ui != null) ui.removeCallbacksAndMessages(null);
         try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) { }
         try { if (panelShown) wm.removeView(panel); } catch (Exception ignored) { }
-        io.shutdownNow();
+        if (io != null) io.shutdownNow();
         super.onDestroy();
     }
 

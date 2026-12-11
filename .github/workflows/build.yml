@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -24,11 +25,19 @@ jobs:
       - name: Unit tests (engine must match the Python engine)
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 
+      - name: Android lint
+        run: ./gradlew --no-daemon :app:lintDebug || { cat app/build/reports/lint.txt; exit 1; }
+
+      - name: Show lint findings
+        if: always()
+        run: cat app/build/reports/lint.txt 2>/dev/null || true
+
       - name: Check signing secret
         id: sign
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "${#SIGNING_PASSWORD}" -ge 12 ]; then echo "ready=true" >> "$GITHUB_OUTPUT";
           else echo "::warning::SIGNING_PASSWORD secret missing or shorter than 12 characters: building a test APK only, no release published."; echo "ready=false" >> "$GITHUB_OUTPUT"; fi
 
@@ -58,6 +67,8 @@ jobs:
         run: |
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in signing/release.jks.enc -out "$RUNNER_TEMP/release.jks" -pass env:SIGNING_PASSWORD
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks" KEYSTORE_PASSWORD="$SIGNING_PASSWORD" KEY_PASSWORD="$SIGNING_PASSWORD" KEY_ALIAS=signalbubble
+          export EXPECTED_CERT_SHA256=$(keytool -exportcert -keystore "$KEYSTORE_FILE" -storepass:env SIGNING_PASSWORD -alias signalbubble | sha256sum | cut -d' ' -f1)
+          echo "Signing certificate SHA-256: $EXPECTED_CERT_SHA256"
           ./gradlew --no-daemon :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "SignalBubble-1.0.${{ github.run_number }}.apk"
           rm -f "$RUNNER_TEMP/release.jks"
@@ -72,7 +83,7 @@ jobs:
           gh release create "$TAG" "SignalBubble-1.0.${{ github.run_number }}.apk" \
             --title "Signal Bubble $TAG" --notes "$NOTES" --latest
 
-      - name: Build test APK (no signing secret yet)
+      - name: Build test APK (pull request, or no signing secret yet)
         if: steps.sign.outputs.ready != 'true'
         env:
           VERSION_CODE: ${{ github.run_number }}

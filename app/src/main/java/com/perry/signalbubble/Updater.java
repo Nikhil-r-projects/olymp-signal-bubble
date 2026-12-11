@@ -23,6 +23,8 @@ import java.net.URL;
 public final class Updater {
     public static final String REPO = "Nikhil-r-projects/olymp-signal-bubble";
     static final String CH = "updates";
+    /** Updates are only ever downloaded from this repo's own release files. */
+    static final String DOWNLOAD_PREFIX = "https://github.com/" + REPO + "/releases/download/";
 
     public static final class Info { public boolean available; public int latestCode; public String latestName, apkUrl, notes, error; }
 
@@ -55,7 +57,8 @@ public final class Updater {
             JSONArray assets = j.optJSONArray("assets");
             for (int i = 0; assets != null && i < assets.length(); i++) {
                 JSONObject a = assets.getJSONObject(i);
-                if (a.optString("name").endsWith(".apk")) info.apkUrl = a.optString("browser_download_url");
+                String u = a.optString("browser_download_url");
+                if (a.optString("name").endsWith(".apk") && u.startsWith(DOWNLOAD_PREFIX)) info.apkUrl = u;
             }
             info.available = info.apkUrl != null && info.latestCode > currentCode(c);
         } catch (Exception e) {
@@ -86,6 +89,7 @@ public final class Updater {
 
     /** Blocking download to the app's cache, then hands it to Android's installer. Returns an error message or null. */
     public static String downloadAndInstall(Context c, String url) {
+        if (url == null || !url.startsWith(DOWNLOAD_PREFIX)) return "Refused: that download isn't from the app's own GitHub releases.";
         if (Build.VERSION.SDK_INT >= 26 && !c.getPackageManager().canRequestPackageInstalls()) {
             c.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -103,6 +107,10 @@ public final class Updater {
             }
         } catch (IOException e) { return "Download failed: " + e.getMessage();
         } finally { if (con != null) con.disconnect(); }
+        if (!Integrity.sameSigner(c, apk.getAbsolutePath())) {
+            apk.delete();
+            return "Refused: the downloaded file isn't signed with this app's key, so it may have been tampered with.";
+        }
         Uri uri = Uri.parse("content://" + c.getPackageName() + ".apk/update.apk");
         c.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));

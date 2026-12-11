@@ -6,8 +6,21 @@ import android.content.SharedPreferences;
 /** App-private settings. The API key never leaves the phone except in requests to api.twelvedata.com. */
 public final class Prefs {
     static SharedPreferences p(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
-    public static String key(Context c) { return p(c).getString("tdKey", "").trim(); }
-    public static void setKey(Context c, String k) { p(c).edit().putString("tdKey", k.trim()).apply(); }
+    /** The key is stored encrypted with an Android Keystore key (see SecureStore). Old plain values are migrated. */
+    public static String key(Context c) {
+        SharedPreferences sp = p(c);
+        String plain = sp.getString("tdKey", null);
+        if (plain != null) { setKey(c, plain); sp.edit().remove("tdKey").apply(); return plain.trim(); }
+        String enc = sp.getString("tdKeyEnc", null);
+        if (enc == null) return "";
+        String k = SecureStore.decrypt(enc);
+        return k == null ? "" : k.trim();
+    }
+    public static void setKey(Context c, String k) {
+        String enc = SecureStore.encrypt(k.trim());
+        if (enc != null) p(c).edit().putString("tdKeyEnc", enc).remove("tdKey").apply();
+    }
+    public static void clearKey(Context c) { p(c).edit().remove("tdKeyEnc").remove("tdKey").apply(); }
     public static String lastSymbol(Context c) { return p(c).getString("lastSymbol", "EUR/USD"); }
     public static void setLastSymbol(Context c, String s) { p(c).edit().putString("lastSymbol", s).apply(); }
     public static int bubbleX(Context c) { return p(c).getInt("bx", -1); }

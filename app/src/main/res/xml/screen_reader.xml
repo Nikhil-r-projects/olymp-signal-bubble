@@ -5,4 +5,5 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canRetrieveWindowContent="true"
+    android:packageNames="com.ticno.olymptrade,com.ticno.olymptrade.lite"
     android:notificationTimeout="1000" />
