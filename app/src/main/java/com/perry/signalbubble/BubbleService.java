@@ -254,7 +254,11 @@ public class BubbleService extends Service {
             ui.post(() -> {
                 // The service may have stopped (overlay permission revoked) while the request was in flight.
                 if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
-                busy = false; go.setEnabled(true); go.setText("Analyse"); render(res, source);
+                busy = false; go.setEnabled(true); go.setText("Analyse");
+                // The asset changed while this request was running (e.g. an OTC asset was detected):
+                // drop the stale result and check the current asset instead (OTC gives NO TRADE at once).
+                if (!sym.equals(symbol) || o != otc) { runCheck(source); return; }
+                render(res, source);
             });
         });
     }

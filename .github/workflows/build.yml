@@ -32,12 +32,14 @@ jobs:
         if: always()
         run: cat app/build/reports/lint.txt 2>/dev/null || true
 
+      # Never runs on pull requests, so no PR step ever receives SIGNING_PASSWORD
+      # (every later step that uses it is gated on this step's output).
       - name: Check signing secret
         id: sign
+        if: github.event_name != 'pull_request'
         env:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "${#SIGNING_PASSWORD}" -ge 12 ]; then echo "ready=true" >> "$GITHUB_OUTPUT";
           else echo "::warning::SIGNING_PASSWORD secret missing or shorter than 12 characters: building a test APK only, no release published."; echo "ready=false" >> "$GITHUB_OUTPUT"; fi
 
