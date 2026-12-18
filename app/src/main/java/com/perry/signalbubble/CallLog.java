@@ -28,8 +28,7 @@ public final class CallLog {
     public static void write(Context c, JSONArray a) {
         synchronized (LOCK) {
             try {
-                JSONArray out = a;
-                if (a.length() > MAX) { out = new JSONArray(); for (int i = a.length() - MAX; i < a.length(); i++) out.put(a.get(i)); }
+                JSONArray out = cap(a);
                 File tmp = new File(c.getFilesDir(), "calls.json.tmp");
                 try (OutputStream o = new FileOutputStream(tmp)) { o.write(out.toString().getBytes(StandardCharsets.UTF_8)); }
                 if (!tmp.renameTo(file(c))) throw new IOException("rename failed");
@@ -42,6 +41,22 @@ public final class CallLog {
     /** Olymp Trade break-even win rate at an 80% payout: 1 / 1.8. */
     static final double BREAK_EVEN = 55.6;
     static final int RETUNE_AT = 100;
+
+    /** Keeps at most MAX rows. Drops the oldest NO TRADE rows first, so graded calls (the results history) are kept longest. */
+    static JSONArray cap(JSONArray a) {
+        int extra = a.length() - MAX;
+        if (extra <= 0) return a;
+        boolean[] drop = new boolean[a.length()];
+        for (int i = 0; i < a.length() && extra > 0; i++) {
+            JSONObject o = a.optJSONObject(i);
+            String call = o == null ? "" : o.optString("call");
+            if (!call.equals("BUY") && !call.equals("SELL")) { drop[i] = true; extra--; }
+        }
+        for (int i = 0; i < a.length() && extra > 0; i++) if (!drop[i]) { drop[i] = true; extra--; }
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < a.length(); i++) if (!drop[i]) out.put(a.opt(i));
+        return out;
+    }
 
     public static final class Stats { public int graded, wins, pending, total, trades; public Double winRate; }
 
@@ -89,7 +104,7 @@ public final class CallLog {
         for (java.util.Map.Entry<String, int[]> e : pair.entrySet())
             sb.append("\n  ").append(e.getKey()).append("  ").append(e.getValue()[0]).append("/").append(e.getValue()[1])
               .append("  (").append(Math.round(100.0 * e.getValue()[0] / e.getValue()[1])).append("%)");
-        if (graded >= 30 && wr < BREAK_EVEN)
+        if (graded >= 30 && 100.0 * wins / graded < BREAK_EVEN)
             sb.append("\nWarning: your real win rate is below Olymp's break-even (about 55.6% at an 80% payout). Stay on the demo account.");
         if (graded >= RETUNE_AT)
             sb.append("\nYou have ").append(graded).append(" graded calls. Tap Share as CSV and send the file to Claude so the rule can be retuned on your real results.");
