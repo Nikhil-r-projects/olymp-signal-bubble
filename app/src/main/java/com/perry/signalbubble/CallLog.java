@@ -38,8 +38,6 @@ public final class CallLog {
 
     /** Engine rule that made a log row. Rows from before v3 have no "rule" field. */
     public static final String RULE = "v3";
-    /** Olymp Trade break-even win rate at an 80% payout: 1 / 1.8. */
-    static final double BREAK_EVEN = 55.6;
     static final int RETUNE_AT = 100;
 
     /** Keeps at most MAX rows. Drops the oldest NO TRADE rows first, so graded calls (the results history) are kept longest. */
@@ -104,7 +102,7 @@ public final class CallLog {
         for (java.util.Map.Entry<String, int[]> e : pair.entrySet())
             sb.append("\n  ").append(e.getKey()).append("  ").append(e.getValue()[0]).append("/").append(e.getValue()[1])
               .append("  (").append(Math.round(100.0 * e.getValue()[0] / e.getValue()[1])).append("%)");
-        if (graded >= 30 && 100.0 * wins / graded < BREAK_EVEN)
+        if (graded >= 30 && 9L * wins < 5L * graded) // below 1/1.8, break-even at an 80% payout
             sb.append("\nWarning: your real win rate is below Olymp's break-even (about 55.6% at an 80% payout). Stay on the demo account.");
         if (graded >= RETUNE_AT)
             sb.append("\nYou have ").append(graded).append(" graded calls. Tap Share as CSV and send the file to Claude so the rule can be retuned on your real results.");
