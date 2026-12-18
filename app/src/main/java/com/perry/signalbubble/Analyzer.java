@@ -87,7 +87,7 @@ public final class Analyzer {
         String key = Prefs.key(ctx);
         if (key.isEmpty()) { r.errorCode = "NO_KEY"; r.error = "Add your free Twelve Data API key in the app first."; return r; }
         List<Engine.Bar> raw;
-        try { raw = fetch(symbol, key, 2000); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
+        try { raw = fetch(symbol, key, 5000); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
         long now = System.currentTimeMillis();
         Engine.Analysis an = Engine.analyzeLatest(raw, "fx", now);
         Engine.Call c = an.call;
@@ -95,9 +95,9 @@ public final class Analyzer {
             if (!c.call.equals("NO TRADE")) r.missedCall = c.call;
             c.call = "NO TRADE"; c.confidence = "-";
             c.reasons.add("Latest closed candle is " + Math.round(c.dataAgeSeconds / 60.0) + " min old: the market looks closed (forex shuts Fri ~22:00 to Sun ~22:00 UTC, Sat 3:30 am to Mon 3:30 am India time) or the feed is delayed.");
-        } else if (status.equals("study") && !c.call.equals("NO TRADE")) {
+        } else if (!Markets.tradable(symbol) && !c.call.equals("NO TRADE")) {
             r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
-            c.reasons.add("Bitcoin tested unstable (30-62% by period), so no calls.");
+            c.reasons.add(Markets.skipReason(symbol));
         } else if (!c.call.equals("NO TRADE") && c.dataAgeSeconds > ENTRY_WINDOW_S) {
             r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
             c.reasons.add("Too late: the signal candle closed " + c.dataAgeSeconds + "s ago. The edge only held when entered within 60s. Turn on Watch so the check runs right at each candle close.");
@@ -120,7 +120,7 @@ public final class Analyzer {
             try {
                 SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US); f.setTimeZone(TimeZone.getTimeZone("UTC"));
                 o.put("logged_at", f.format(new Date(now))); o.put("symbol", symbol); o.put("bar_time", c.time);
-                o.put("fixed_time_result", ""); o.put("source", source);
+                o.put("fixed_time_result", ""); o.put("source", source); o.put("rule", CallLog.RULE);
                 StringBuilder notes = new StringBuilder(); for (String s : c.reasons) { if (notes.length() > 0) notes.append("; "); notes.append(s); }
                 o.put("notes", notes.length() > 300 ? notes.substring(0, 300) : notes.toString());
                 put(o, c, r);

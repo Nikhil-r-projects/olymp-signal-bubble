@@ -37,6 +37,12 @@ public final class CallLog {
         }
     }
 
+    /** Engine rule that made a log row. Rows from before v3 have no "rule" field. */
+    public static final String RULE = "v3";
+    /** Olymp Trade break-even win rate at an 80% payout: 1 / 1.8. */
+    static final double BREAK_EVEN = 55.6;
+    static final int RETUNE_AT = 100;
+
     public static final class Stats { public int graded, wins, pending, total, trades; public Double winRate; }
 
     public static Stats stats(JSONArray a) {
@@ -54,7 +60,7 @@ public final class CallLog {
     }
 
     public static String toCsv(JSONArray a) {
-        String[] cols = {"logged_at", "symbol", "bar_time", "call", "confidence", "setup", "entry", "stop", "target", "rr", "expiry_minutes", "fixed_time_result", "missed_call", "source", "notes"};
+        String[] cols = {"logged_at", "symbol", "bar_time", "call", "confidence", "setup", "entry", "stop", "target", "rr", "expiry_minutes", "fixed_time_result", "missed_call", "source", "rule", "notes"};
         StringBuilder sb = new StringBuilder(String.join(",", cols)).append('\n');
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i); if (o == null) continue;
@@ -66,5 +72,31 @@ public final class CallLog {
         }
         return sb.toString();
     }
+    /** Real results of the current rule: overall, per pair, and what to do next. */
+    public static String report(JSONArray a) {
+        java.util.TreeMap<String, int[]> pair = new java.util.TreeMap<>();
+        int wins = 0, graded = 0;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i); if (o == null || !RULE.equals(o.optString("rule"))) continue;
+            String res = o.optString("fixed_time_result"); if (res.isEmpty()) continue;
+            int[] p = pair.get(o.optString("symbol")); if (p == null) pair.put(o.optString("symbol"), p = new int[2]);
+            p[1]++; graded++; if (res.equals("WIN")) { p[0]++; wins++; }
+        }
+        StringBuilder sb = new StringBuilder("Since the v3 filters: ");
+        if (graded == 0) return sb.append("no graded calls yet.").toString();
+        double wr = Math.round(1000.0 * wins / graded) / 10.0;
+        sb.append(wr).append("% wins (").append(wins).append(" of ").append(graded).append(").\nPer pair:");
+        for (java.util.Map.Entry<String, int[]> e : pair.entrySet())
+            sb.append("\n  ").append(e.getKey()).append("  ").append(e.getValue()[0]).append("/").append(e.getValue()[1])
+              .append("  (").append(Math.round(100.0 * e.getValue()[0] / e.getValue()[1])).append("%)");
+        if (graded >= 30 && wr < BREAK_EVEN)
+            sb.append("\nWarning: your real win rate is below Olymp's break-even (about 55.6% at an 80% payout). Stay on the demo account.");
+        if (graded >= RETUNE_AT)
+            sb.append("\nYou have ").append(graded).append(" graded calls. Tap Share as CSV and send the file to Claude so the rule can be retuned on your real results.");
+        else
+            sb.append("\n").append(RETUNE_AT - graded).append(" more graded calls until a retune check. Fewer than 30 per pair is still mostly luck.");
+        return sb.toString();
+    }
+
     private CallLog() {}
 }

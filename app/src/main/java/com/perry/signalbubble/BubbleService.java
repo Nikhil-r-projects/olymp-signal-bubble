@@ -176,7 +176,7 @@ public class BubbleService extends Service {
 
         list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); list.setVisibility(View.GONE);
         for (String s : Markets.symbols()) {
-            TextView t = text(Markets.label(s) + ("untested".equals(Markets.STATUS.get(s)) ? "  · untested" : "study".equals(Markets.STATUS.get(s)) ? "  · study only" : ""), 14, TXT);
+            TextView t = text(Markets.label(s) + ("dropped".equals(Markets.STATUS.get(s)) ? "  · skipped" : "study".equals(Markets.STATUS.get(s)) ? "  · study only" : ""), 14, TXT);
             t.setPadding(dp(10), dp(8), dp(10), dp(8));
             t.setOnClickListener(v -> { symbol = s; otc = false; Prefs.setLastSymbol(this, s); list.setVisibility(View.GONE); refreshAsset("Picked by hand."); });
             list.addView(t);
@@ -294,11 +294,11 @@ public class BubbleService extends Service {
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2); clp.topMargin = dp(8);
         resultBox.addView(card, clp);
         if (trade) {
-            resultBox.addView(text("Entry near " + fmtNum(c.entry) + "\nWrong if " + c.invalidation + "\nSetup: " + c.setup + "\nTested: ~58% hit rate, 15-min expiry", 13, TXT));
+            resultBox.addView(text("Entry near " + fmtNum(c.entry) + "\nWrong if " + c.invalidation + "\nSetup: " + c.setup + "\nTested: ~59% hit rate if entered within 60s, 15-min expiry", 13, TXT));
             TextView w = text("Check Olymp's payout first: 80% needs 55.6% wins to break even. Below 80%, skip. Risk 1-2% of the account at most, and never double up after a loss.", 12, 0xFFFDE68A);
             w.setBackground(round(0xFF422006, 8)); w.setPadding(dp(8), dp(6), dp(8), dp(6));
             LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2); wlp.topMargin = dp(6); resultBox.addView(w, wlp);
-            if ("untested".equals(r.status)) resultBox.addView(text(r.statusNote, 12, 0xFFFDE68A));
+            if ("dropped".equals(r.status)) resultBox.addView(text(r.statusNote, 12, 0xFFFDE68A));
         }
         if (c.trendRead != null) resultBox.addView(text("Engine read: " + c.trendRead, 12, MUTED));
         StringBuilder sb = new StringBuilder();

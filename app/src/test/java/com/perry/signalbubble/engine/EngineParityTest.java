@@ -4,7 +4,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Compares the Java engine with saved outputs of the Python engine (signal_engine.py) on 4 synthetic series.
+/** Compares the Java engine with saved outputs of the Python engine (signal_engine.py) on 5 synthetic series.
  *  Runs as a JUnit test in Gradle and also as `java EngineParityTest` on a plain JVM. */
 public class EngineParityTest {
     static List<Engine.Bar> readCsv(InputStream in) throws IOException {
@@ -21,7 +21,7 @@ public class EngineParityTest {
 
     public static int run() throws IOException {
         int total = 0, bad = 0, trades = 0;
-        for (int seed = 1; seed <= 4; seed++) {
+        for (int seed = 1; seed <= 5; seed++) {
             Engine.Features f = Engine.features(Engine.clean(readCsv(res("data_" + seed + ".csv"))));
             BufferedReader br = new BufferedReader(new InputStreamReader(res("expected_" + seed + ".tsv"), StandardCharsets.UTF_8));
             String kind = br.readLine();
