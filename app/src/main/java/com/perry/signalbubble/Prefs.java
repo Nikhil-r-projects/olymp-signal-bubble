@@ -40,6 +40,8 @@ public final class Prefs {
     public static int bubbleX(Context c) { return p(c).getInt("bx", -1); }
     public static int bubbleY(Context c) { return p(c).getInt("by", 400); }
     public static void setBubble(Context c, int x, int y) { p(c).edit().putInt("bx", x).putInt("by", y).apply(); }
+    public static boolean scanAll(Context c) { return p(c).getBoolean("scanAll", false); }
+    public static void setScanAll(Context c, boolean on) { p(c).edit().putBoolean("scanAll", on).apply(); }
     public static long lastUpdateCheck(Context c) { return p(c).getLong("lastUpd", 0); }
     public static void setLastUpdateCheck(Context c, long t) { p(c).edit().putLong("lastUpd", t).apply(); }
     private Prefs() {}

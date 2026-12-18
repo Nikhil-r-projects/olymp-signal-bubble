@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
         s3.addView(buttons(readerBtn)); readerMsg = text("", 14, MUTED); s3.addView(readerMsg);
 
         LinearLayout s4 = step(4, "Start the dial");
-        s4.addView(text("Then open Olymp Trade. Drag the dial anywhere and tap it for a call. Turn on Watch in its panel to check right after every candle close: the tested edge only lasts about 60 seconds. Most checks say NO TRADE, and that's normal.", 14, MUTED));
+        s4.addView(text("Then open Olymp Trade. Drag the dial anywhere and tap it for a call. Turn on Watch in its panel to check right after every candle close: the tested edge only lasts about 60 seconds. Most checks say NO TRADE, and that's normal.\n\nTurn on Scan all pairs in the panel to check every tested pair at each close and list the ones with an entry. That uses 8 of your 800 free daily checks per candle, so about 8 hours of scanning a day.\n\nTo turn the dial off: tap Turn off in its panel, long-press the dial, or tap Turn off in its notification.", 14, MUTED));
         startBtn = button("Start the dial", true, v -> toggleBubble()); s4.addView(buttons(startBtn));
 
         heading("Your results");
