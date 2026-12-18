@@ -73,6 +73,9 @@ public final class Analyzer {
         return new String(bo.toByteArray(), StandardCharsets.UTF_8);
     }
 
+    /** Candles needed for the 4-hour trend to match full history (99.7% agreement at 5,000 in testing). */
+    static final int MIN_BARS = 4000;
+
     public static Result analyze(Context ctx, String symbol, boolean otc, String source) {
         Result r = new Result(); r.symbol = symbol;
         String status = Markets.STATUS.get(symbol);
@@ -87,7 +90,7 @@ public final class Analyzer {
         String key = Prefs.key(ctx);
         if (key.isEmpty()) { r.errorCode = "NO_KEY"; r.error = "Add your free Twelve Data API key in the app first."; return r; }
         List<Engine.Bar> raw;
-        try { raw = fetch(symbol, key, 2000); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
+        try { raw = fetch(symbol, key, 5000); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
         long now = System.currentTimeMillis();
         Engine.Analysis an = Engine.analyzeLatest(raw, "fx", now);
         Engine.Call c = an.call;
@@ -95,9 +98,12 @@ public final class Analyzer {
             if (!c.call.equals("NO TRADE")) r.missedCall = c.call;
             c.call = "NO TRADE"; c.confidence = "-";
             c.reasons.add("Latest closed candle is " + Math.round(c.dataAgeSeconds / 60.0) + " min old: the market looks closed (forex shuts Fri ~22:00 to Sun ~22:00 UTC, Sat 3:30 am to Mon 3:30 am India time) or the feed is delayed.");
-        } else if (status.equals("study") && !c.call.equals("NO TRADE")) {
+        } else if (raw.size() < MIN_BARS && !c.call.equals("NO TRADE")) {
             r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
-            c.reasons.add("Bitcoin tested unstable (30-62% by period), so no calls.");
+            c.reasons.add("Only " + raw.size() + " candles came back; the 4-hour trend check needs about " + MIN_BARS + " to match testing.");
+        } else if (!Markets.tradable(symbol) && !c.call.equals("NO TRADE")) {
+            r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
+            c.reasons.add(Markets.skipReason(symbol));
         } else if (!c.call.equals("NO TRADE") && c.dataAgeSeconds > ENTRY_WINDOW_S) {
             r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
             c.reasons.add("Too late: the signal candle closed " + c.dataAgeSeconds + "s ago. The edge only held when entered within 60s. Turn on Watch so the check runs right at each candle close.");
@@ -134,7 +140,7 @@ public final class Analyzer {
 
     static void put(JSONObject o, Engine.Call c, Result r) {
         try {
-            o.put("call", c.call); o.put("confidence", c.confidence); o.put("setup", c.setup == null ? "" : c.setup);
+            o.put("rule", CallLog.RULE); o.put("call", c.call); o.put("confidence", c.confidence); o.put("setup", c.setup == null ? "" : c.setup);
             o.put("entry", Double.isNaN(c.entry) ? "" : Engine.g6(c.entry)); o.put("stop", Double.isNaN(c.stop) ? "" : Engine.g6(c.stop));
             o.put("target", Double.isNaN(c.target) ? "" : Engine.g6(c.target)); o.put("rr", Double.isNaN(c.rr) ? "" : String.valueOf(c.rr));
             o.put("expiry_minutes", c.expiryMinutes == 0 ? "" : String.valueOf(c.expiryMinutes));

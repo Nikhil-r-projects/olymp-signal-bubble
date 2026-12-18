@@ -6,7 +6,7 @@ import java.math.RoundingMode;
 import java.util.*;
 
 /**
- * Confluence Signal Engine v2, Java port of signal-analyzer/signal_engine.py.
+ * Confluence Signal Engine v3, Java port of signal-analyzer/signal_engine.py.
  * Same parameters, layers and v2 decision rules. Checked bar-for-bar against the Python engine
  * by EngineParityTest (no Android dependencies, so it runs on a plain JVM).
  */
@@ -34,7 +34,7 @@ public final class Engine {
 
     public static final class Features {
         public Bar[] bars; public int n, bm; double[] O, H, L, C, V, atr, ema20, rsi, atrPct, clv, body, rvol, cvd, vwap;
-        int[] tr1h, tr15; boolean[] ph, pl; boolean hasVol;
+        int[] tr1h, tr15, tr4h; boolean[] ph, pl; boolean hasVol;
         public double close(int i) { return C[i]; }
     }
 
@@ -125,6 +125,7 @@ public final class Engine {
             f.atrPct[i] = (less + (eq + 1) / 2.0) / cnt;
         }
         f.tr1h = htfTrend(bars, 60, EMA_HTF, f.bm); f.tr15 = htfTrend(bars, 15, EMA_HTF, f.bm);
+        f.tr4h = htfTrend(bars, 240, EMA_HTF, f.bm);
         f.clv = new double[n]; f.body = new double[n];
         for (int i = 0; i < n; i++) {
             double rng = f.H[i] - f.L[i];
@@ -199,7 +200,25 @@ public final class Engine {
         long minOfDay = Math.floorMod(ts, 86400000L) / 60000; int h = (int) (minOfDay / 60);
         if (kind.equals("nse")) return minOfDay >= 240 && minOfDay < 585;
         if (kind.equals("us")) return minOfDay >= 825 && minOfDay < 1185;
+        int dow = Math.floorMod(Math.floorDiv(ts, 86400000L) + 3, 7); // 0 = Monday
+        if (dow >= 5) return false;            // weekend quotes are not real tradable prices
+        if (h >= 5 && h <= 9) return false;    // 05:00-09:59 UTC (10:30-15:30 IST): tested weak
         return !(h >= 20 && h <= 23);
+    }
+
+    /** Usual release times of major scheduled news, in each centre's local time. */
+    static final String[] NEWS_ZONES = {"America/New_York", "Europe/London", "Europe/Berlin"};
+    static final int[][] NEWS_TIMES = {{8 * 60 + 30, 10 * 60, 14 * 60}, {7 * 60, 12 * 60}, {14 * 60 + 15, 14 * 60 + 45}};
+
+    /** True within 15 minutes either side of a usual major-news release time. */
+    static boolean nearNews(long ts) {
+        java.time.Instant at = java.time.Instant.ofEpochMilli(ts);
+        for (int z = 0; z < NEWS_ZONES.length; z++) {
+            java.time.ZonedDateTime lt = at.atZone(java.time.ZoneId.of(NEWS_ZONES[z]));
+            int mm = lt.getHour() * 60 + lt.getMinute();
+            for (int x : NEWS_TIMES[z]) if (Math.abs(mm - x) <= 15) return true;
+        }
+        return false;
     }
 
     static double minRange(double[] xs, int a, int b) { double m = Double.POSITIVE_INFINITY; for (int i = Math.max(0, a); i < b; i++) m = Math.min(m, xs[i]); return m; }
@@ -219,6 +238,7 @@ public final class Engine {
         List<String> R = out.reasons;
         if (t < 120 || !fin(a) || a <= 0) { R.add("not enough history"); return out; }
         if (!sessionOk(f.bars[t].ts, kind)) { R.add("outside good trading hours"); return out; }
+        if (kind.equals("fx") && nearNews(f.bars[t].ts)) { R.add("within 15 min of a usual major-news time"); return out; }
         if (fin(f.atrPct[t]) && f.atrPct[t] < ATR_PCT_LO) { R.add("volatility too low (chop)"); return out; }
         if (fin(f.atrPct[t]) && f.atrPct[t] > ATR_PCT_HI) { R.add("volatility spike (news?) - stand aside"); return out; }
 
@@ -293,13 +313,14 @@ public final class Engine {
         out.trendRead = lean + " impulse (" + setup + ", confluence score " + s + ")"; out.volumeData = hv;
         if (!kind.equals("fx")) { bestWhy.add("stocks: no setup in this engine beat 50% in testing -> NO TRADE (lean shown for study only)"); return out; }
         if (setup.startsWith("B")) { bestWhy.add("liquidity-sweep setup tested at ~50% -> NO TRADE"); return out; }
+        if (f.tr4h[t] == d) { bestWhy.add("4h trend supports this move, so fading it tested weak -> NO TRADE"); return out; }
         int fd = -d;
         double stop2 = fd == -1 ? rHigh + 0.25 * a : rLow - 0.25 * a, tgt2 = px + fd * 1.0 * a;
         out.call = fd == 1 ? "BUY" : "SELL"; out.confidence = "MEDIUM"; out.setup = "Exhaustion fade of " + setup;
         out.entry = px; out.stop = stop2; out.target = tgt2;
         out.rr = Math.round(Math.abs(tgt2 - px) / Math.abs(px - stop2) * 100) / 100.0;
         out.expiryMinutes = 3 * f.bm;
-        out.testedHitRate = "~58% on 670 unseen signals (Oct-Nov 2026), 15-min expiry, entry at candle close";
+        out.testedHitRate = "~59% on 418 weekday signals, Sep-Dec 2026 (59.4% on 106 unseen), 15-min expiry, entry at candle close";
         out.entryDeadline = "enter within 60 seconds of the signal candle closing; a 5-minute delay cut the tested hit rate to ~54% (below Olymp break-even)";
         out.invalidation = "price trades " + (fd == -1 ? "above" : "below") + " " + g6(stop2);
         bestWhy.add("strong " + lean + " impulse candle on 5m: short-term traders chasing it tend to get trapped; the next 15 min usually retraces");

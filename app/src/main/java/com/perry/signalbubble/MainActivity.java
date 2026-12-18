@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
         JSONArray log = CallLog.read(this); CallLog.Stats s = CallLog.stats(log);
         stats.setText(s.total + " checks logged, " + s.trades + " BUY/SELL calls. " +
                 (s.graded > 0 ? "Win rate after 15 min: " + s.winRate + "% (" + s.wins + " of " + s.graded + " graded). " : "No calls graded yet. ") +
-                (s.graded < 100 ? "Treat any win rate under 100 calls as noise." : ""));
+                (s.graded < 100 ? "Treat any win rate under 100 calls as noise." : "") + "\n\n" + CallLog.report(log));
         StringBuilder sb = new StringBuilder();
         for (int i = log.length() - 1, n = 0; i >= 0 && n < 40; i--) {
             JSONObject o = log.optJSONObject(i); if (o == null) continue;
