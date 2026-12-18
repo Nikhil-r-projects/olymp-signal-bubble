@@ -73,6 +73,9 @@ public final class Analyzer {
         return new String(bo.toByteArray(), StandardCharsets.UTF_8);
     }
 
+    /** Candles needed for the 4-hour trend to match full history (99.7% agreement at 5,000 in testing). */
+    static final int MIN_BARS = 4000;
+
     public static Result analyze(Context ctx, String symbol, boolean otc, String source) {
         Result r = new Result(); r.symbol = symbol;
         String status = Markets.STATUS.get(symbol);
@@ -95,6 +98,9 @@ public final class Analyzer {
             if (!c.call.equals("NO TRADE")) r.missedCall = c.call;
             c.call = "NO TRADE"; c.confidence = "-";
             c.reasons.add("Latest closed candle is " + Math.round(c.dataAgeSeconds / 60.0) + " min old: the market looks closed (forex shuts Fri ~22:00 to Sun ~22:00 UTC, Sat 3:30 am to Mon 3:30 am India time) or the feed is delayed.");
+        } else if (raw.size() < MIN_BARS && !c.call.equals("NO TRADE")) {
+            r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
+            c.reasons.add("Only " + raw.size() + " candles came back; the 4-hour trend check needs about " + MIN_BARS + " to match testing.");
         } else if (!Markets.tradable(symbol) && !c.call.equals("NO TRADE")) {
             r.missedCall = c.call; c.call = "NO TRADE"; c.confidence = "-";
             c.reasons.add(Markets.skipReason(symbol));
@@ -120,7 +126,7 @@ public final class Analyzer {
             try {
                 SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US); f.setTimeZone(TimeZone.getTimeZone("UTC"));
                 o.put("logged_at", f.format(new Date(now))); o.put("symbol", symbol); o.put("bar_time", c.time);
-                o.put("fixed_time_result", ""); o.put("source", source); o.put("rule", CallLog.RULE);
+                o.put("fixed_time_result", ""); o.put("source", source);
                 StringBuilder notes = new StringBuilder(); for (String s : c.reasons) { if (notes.length() > 0) notes.append("; "); notes.append(s); }
                 o.put("notes", notes.length() > 300 ? notes.substring(0, 300) : notes.toString());
                 put(o, c, r);
@@ -134,7 +140,7 @@ public final class Analyzer {
 
     static void put(JSONObject o, Engine.Call c, Result r) {
         try {
-            o.put("call", c.call); o.put("confidence", c.confidence); o.put("setup", c.setup == null ? "" : c.setup);
+            o.put("rule", CallLog.RULE); o.put("call", c.call); o.put("confidence", c.confidence); o.put("setup", c.setup == null ? "" : c.setup);
             o.put("entry", Double.isNaN(c.entry) ? "" : Engine.g6(c.entry)); o.put("stop", Double.isNaN(c.stop) ? "" : Engine.g6(c.stop));
             o.put("target", Double.isNaN(c.target) ? "" : Engine.g6(c.target)); o.put("rr", Double.isNaN(c.rr) ? "" : String.valueOf(c.rr));
             o.put("expiry_minutes", c.expiryMinutes == 0 ? "" : String.valueOf(c.expiryMinutes));
