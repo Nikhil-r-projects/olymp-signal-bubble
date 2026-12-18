@@ -41,3 +41,8 @@ Filters added in the v3 rule (each kept only because it helped on data the rule 
 - Calls only on EUR/USD, GBP/USD, USD/JPY, gold, USD/CHF, EUR/JPY, GBP/JPY, EUR/GBP and AUD/JPY. AUD/USD, USD/CAD, NZD/USD and EUR/CHF
   lost in testing and always get NO TRADE.
 - The app shows your real win rate per pair since v3, and asks you to share the log for a retune once 100 calls are graded. Olymp Trade is on the RBI's Alert List of unauthorised forex platforms.
+
+## Look
+The floating button is a live candle dial: the amber arc fills over each 5-minute candle and the centre counts down to the close.
+During a call it turns teal (BUY) or coral (SELL) and drains over the 60-second entry window. Numbers and calls use
+Chakra Petch (SIL Open Font License, `app/src/main/assets/fonts/OFL.txt`).

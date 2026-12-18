@@ -19,7 +19,7 @@ import java.util.concurrent.Executors;
 /** Draws the movable bubble and the call panel on top of other apps. It never touches the app underneath. */
 public class BubbleService extends Service {
     static final String CH_RUN = "bubble", CH_CALLS = "calls";
-    static final int GREEN = 0xFF34D399, BG = 0xF20B1220, CARD = 0xFF1F2937, MUTED = 0xFF9CA3AF, TXT = 0xFFE5E7EB;
+    static final int BG = Theme.NIGHT, CARD = Theme.SURFACE, MUTED = Theme.HAZE, TXT = Theme.PAPER;
     public static volatile boolean running;
     private volatile boolean alive; // this instance only; a stale callback from a stopped instance must not render
 
@@ -27,7 +27,7 @@ public class BubbleService extends Service {
     View bubble; WindowManager.LayoutParams bp;
     ScrollView panel; WindowManager.LayoutParams pp; boolean panelShown;
     TextView clock, assetBtn, detected, out; LinearLayout list, resultBox; Switch watch; Button go;
-    String symbol; boolean otc; long deadline; boolean busy; TextView deadlineView;
+    String symbol; boolean otc; long deadline; boolean busy; TextView deadlineView; Theme.WindowBar windowBar;
     final Runnable ticker = new Runnable() { public void run() {
         // Stop everything (Watch included) if "display over other apps" is turned off while running.
         if (!android.provider.Settings.canDrawOverlays(BubbleService.this)) { stopSelf(); return; }
@@ -83,36 +83,14 @@ public class BubbleService extends Service {
     }
 
     // ------------------------------------------------------------ bubble
-    static class BubbleView extends View {
-        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG), dot = new Paint(Paint.ANTI_ALIAS_FLAG);
-        boolean watching;
-        final Path arrow = new Path();
-        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
-            arrow.reset();
-            arrow.moveTo(w * .26f, h * .64f); arrow.lineTo(w * .44f, h * .46f); arrow.lineTo(w * .56f, h * .56f); arrow.lineTo(w * .74f, h * .36f);
-            arrow.moveTo(w * .62f, h * .36f); arrow.lineTo(w * .74f, h * .36f); arrow.lineTo(w * .74f, h * .48f);
-        }
-        @Override public boolean performClick() { return super.performClick(); }
-        BubbleView(Context c) {
-            super(c);
-            fill.setColor(0xFF111827); ring.setColor(GREEN); ring.setStyle(Paint.Style.STROKE);
-            line.setColor(GREEN); line.setStyle(Paint.Style.STROKE); line.setStrokeCap(Paint.Cap.ROUND); line.setStrokeJoin(Paint.Join.ROUND);
-            setContentDescription("Signal bubble. Tap to analyse, drag to move.");
-        }
-        @Override protected void onDraw(Canvas c) {
-            float w = getWidth(), h = getHeight(), r = Math.min(w, h) / 2f;
-            ring.setStrokeWidth(r * 0.08f); line.setStrokeWidth(r * 0.12f);
-            c.drawCircle(w / 2, h / 2, r * 0.92f, fill); c.drawCircle(w / 2, h / 2, r * 0.92f, ring);
-            c.drawPath(arrow, line);
-            dot.setColor(watching ? GREEN : 0xFF6B7280); c.drawCircle(w * .82f, h * .18f, r * 0.14f, dot);
-        }
-    }
+    static final int BUBBLE_DP = 62, PANEL_DP = 310;
 
     int overlayType() { return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY; }
 
     void buildBubble() {
-        BubbleView v = new BubbleView(this); bubble = v;
-        int size = dp(56);
+        Theme.Dial v = new Theme.Dial(this); bubble = v;
+        v.setContentDescription("Signal dial. Tap for a call, drag to move.");
+        int size = dp(BUBBLE_DP);
         bp = new WindowManager.LayoutParams(size, size, overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
         bp.gravity = Gravity.TOP | Gravity.START;
@@ -142,75 +120,77 @@ public class BubbleService extends Service {
     }
 
     void clampBubble() {
-        int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels, s = dp(56);
+        int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels, s = dp(BUBBLE_DP);
         bp.x = Math.max(0, Math.min(bp.x, sw - s)); bp.y = Math.max(0, Math.min(bp.y, sh - s - dp(24)));
     }
 
     // ------------------------------------------------------------ panel
-    TextView text(String s, float sp, int color) {
-        TextView t = new TextView(this); t.setText(s); t.setTextSize(sp); t.setTextColor(color); return t;
-    }
-    GradientDrawable round(int color, float radiusDp) { GradientDrawable g = new GradientDrawable(); g.setColor(color); g.setCornerRadius(dp(radiusDp)); return g; }
+    TextView text(String s, float sp, int color) { return Theme.text(this, s, sp, color); }
+    GradientDrawable round(int color, float radiusDp) { return Theme.fill(this, color, radiusDp); }
 
     void buildPanel() {
-        panel = new ScrollView(this); panel.setBackground(round(BG, 14));
-        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(12), dp(10), dp(12), dp(12));
+        panel = new ScrollView(this); panel.setBackground(Theme.outline(this, Theme.LINE, BG, 16));
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(14), dp(12), dp(14), dp(14));
         panel.addView(col);
 
         LinearLayout hd = new LinearLayout(this); hd.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text("Signal", 16, TXT); title.setTypeface(Typeface.DEFAULT_BOLD);
-        hd.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        clock = text("", 12, MUTED); hd.addView(clock);
-        TextView close = text("  ✕", 18, MUTED); close.setContentDescription("Close panel"); close.setPadding(dp(8), 0, 0, 0);
+        clock = Theme.title(this, "", 15, Theme.CLOCK); clock.setTypeface(Theme.display(this, false));
+        hd.addView(clock, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView close = text("✕", 18, MUTED); close.setContentDescription("Close panel"); close.setPadding(dp(12), dp(4), dp(4), dp(4));
         close.setOnClickListener(v -> hidePanel()); hd.addView(close);
         col.addView(hd);
 
         LinearLayout row = new LinearLayout(this); row.setPadding(0, dp(8), 0, 0); row.setGravity(Gravity.CENTER_VERTICAL);
-        assetBtn = text("", 15, TXT); assetBtn.setBackground(round(CARD, 8)); assetBtn.setPadding(dp(10), dp(8), dp(10), dp(8));
+        assetBtn = Theme.title(this, "", 16, TXT); assetBtn.setBackground(Theme.outline(this, Theme.LINE, CARD, 10));
+        assetBtn.setPadding(dp(12), dp(10), dp(12), dp(10)); assetBtn.setContentDescription("Asset. Tap to pick another.");
         assetBtn.setOnClickListener(v -> list.setVisibility(list.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         row.addView(assetBtn, new LinearLayout.LayoutParams(0, -2, 1));
-        go = new Button(this); go.setText("Analyse"); go.setTextColor(Color.WHITE); go.setBackground(round(0xFF059669, 8)); go.setAllCaps(false);
+        go = Theme.button(this, "Analyse", true, null);
         go.setOnClickListener(v -> { readAsset(false); runCheck("button"); });
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, dp(42)); glp.leftMargin = dp(8); row.addView(go, glp);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, dp(44)); glp.leftMargin = dp(8); row.addView(go, glp);
         col.addView(row);
 
         list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL); list.setVisibility(View.GONE);
+        list.setBackground(round(CARD, 10)); list.setPadding(0, dp(4), 0, dp(4));
         for (String s : Markets.symbols()) {
-            TextView t = text(Markets.label(s) + ("dropped".equals(Markets.STATUS.get(s)) ? "  · skipped" : "study".equals(Markets.STATUS.get(s)) ? "  · study only" : ""), 14, TXT);
-            t.setPadding(dp(10), dp(8), dp(10), dp(8));
+            boolean ok = Markets.tradable(s);
+            TextView t = text(Markets.label(s) + ("dropped".equals(Markets.STATUS.get(s)) ? "   skipped, lost in testing" : "study".equals(Markets.STATUS.get(s)) ? "   study only" : ""), 15, ok ? TXT : MUTED);
+            t.setPadding(dp(12), dp(10), dp(12), dp(10));
             t.setOnClickListener(v -> { symbol = s; otc = false; Prefs.setLastSymbol(this, s); list.setVisibility(View.GONE); refreshAsset("Picked by hand."); });
             list.addView(t);
         }
         col.addView(list);
 
         detected = text("", 12, MUTED); detected.setPadding(0, dp(4), 0, 0); col.addView(detected);
-        watch = new Switch(this); watch.setText("Watch: check at every candle close"); watch.setTextColor(TXT); watch.setTextSize(13);
+        watch = new Switch(this); watch.setText("Watch: check at every candle close"); watch.setTextColor(TXT); watch.setTextSize(14);
+        watch.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme.PAPER));
+        watch.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Theme.RISE, Theme.LINE}));
         watch.setPadding(0, dp(6), 0, dp(4));
-        watch.setOnCheckedChangeListener((b, on) -> { ((BubbleView) bubble).watching = on; bubble.invalidate(); scheduleWatch(); });
+        watch.setOnCheckedChangeListener((b, on) -> { ((Theme.Dial) bubble).watching = on; bubble.invalidate(); scheduleWatch(); });
         col.addView(watch);
 
         resultBox = new LinearLayout(this); resultBox.setOrientation(LinearLayout.VERTICAL); col.addView(resultBox);
 
-        TextView ft = text("Calls only: this app never places trades. Practise on the DEMO account for your first 50-100 calls. Olymp Trade is on the RBI's list of unauthorised forex platforms, so real deposits have no Indian protection.", 11, MUTED);
+        TextView ft = text("Calls only, never trades. Use the demo account for your first 50 to 100 calls. Olymp Trade is on the RBI's Alert List, so real deposits have no Indian protection.", 11, MUTED);
         ft.setPadding(0, dp(10), 0, 0); col.addView(ft);
 
-        pp = new WindowManager.LayoutParams(dp(300), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+        pp = new WindowManager.LayoutParams(dp(PANEL_DP), WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         pp.gravity = Gravity.TOP | Gravity.START;
         refreshAsset("");
     }
 
     void refreshAsset(String note) {
-        assetBtn.setText(Markets.label(symbol) + (otc ? " (OTC)" : "") + "  ▾");
+        assetBtn.setText(Markets.label(symbol) + (otc ? " (OTC)" : "") + "   ▾");
         if (note != null) detected.setText(note);
     }
 
     void placePanel() {
         int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
-        int w = dp(300), maxH = (int) (sh * 0.7);
+        int w = dp(PANEL_DP), maxH = (int) (sh * 0.7);
         pp.height = Math.min(maxH, Math.max(dp(200), panel.getChildAt(0).getHeight() > 0 ? panel.getChildAt(0).getHeight() : maxH));
-        boolean bubbleLeft = bp.x + dp(28) < sw / 2;
-        pp.x = bubbleLeft ? Math.min(bp.x + dp(60), sw - w) : Math.max(0, bp.x - w - dp(4));
+        boolean bubbleLeft = bp.x + dp(BUBBLE_DP / 2f) < sw / 2;
+        pp.x = bubbleLeft ? Math.min(bp.x + dp(BUBBLE_DP + 6), sw - w) : Math.max(0, bp.x - w - dp(4));
         if (pp.x < 0) pp.x = 0;
         pp.y = Math.max(dp(24), Math.min(bp.y, sh - pp.height - dp(24)));
         if (panelShown) wm.updateViewLayout(panel, pp);
@@ -269,43 +249,69 @@ public class BubbleService extends Service {
 
     static String fmtNum(double x) { return Double.isNaN(x) ? "" : Engine.g6(x); }
 
+    /** One label/value line of the call ticket. */
+    void detail(LinearLayout box, String label, String value) {
+        if (value == null || value.isEmpty()) return;
+        LinearLayout row = new LinearLayout(this); row.setPadding(0, dp(3), 0, dp(3));
+        TextView l = text(label, 13, MUTED); row.addView(l, new LinearLayout.LayoutParams(dp(78), -2));
+        TextView v = text(value, 13, TXT); row.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
+        box.addView(row);
+    }
+
     void render(Analyzer.Result r, String source) {
-        resultBox.removeAllViews(); deadlineView = null; deadline = 0;
+        resultBox.removeAllViews(); deadlineView = null; windowBar = null; deadline = 0;
+        Theme.Dial dialView = (Theme.Dial) bubble; dialView.dir = 0; dialView.deadline = 0;
         if (!r.ok) {
-            TextView e = text(r.error + ("NO_KEY".equals(r.errorCode) || "BAD_KEY".equals(r.errorCode) ? "\nTap here to open the app." : ""), 13, 0xFFFECACA);
-            e.setBackground(round(0xFF450A0A, 8)); e.setPadding(dp(10), dp(8), dp(10), dp(8));
+            TextView e = text(r.error + ("NO_KEY".equals(r.errorCode) || "BAD_KEY".equals(r.errorCode) ? "\nTap here to open the app." : ""), 14, TXT);
+            e.setBackground(Theme.outline(this, Theme.FALL, Theme.alpha(Theme.FALL, 0.10f), 12)); e.setPadding(dp(12), dp(10), dp(12), dp(10));
             e.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
-            resultBox.addView(e); if (panelShown) panel.post(this::placePanel); return;
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2); elp.topMargin = dp(10);
+            resultBox.addView(e, elp); if (panelShown) panel.post(this::placePanel); return;
         }
-        Engine.Call c = r.call; boolean trade = !c.call.equals("NO TRADE");
-        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(10), dp(10), dp(10), dp(10));
-        card.setBackground(round(c.call.equals("BUY") ? 0xFF064E3B : c.call.equals("SELL") ? 0xFF7F1D1D : CARD, 12));
-        TextView big = text(c.call.equals("BUY") ? "BUY (Up)" : c.call.equals("SELL") ? "SELL (Down)" : "NO TRADE", 28,
-                c.call.equals("BUY") ? 0xFF6EE7B7 : c.call.equals("SELL") ? 0xFFFCA5A5 : 0xFFD1D5DB);
-        big.setTypeface(Typeface.DEFAULT_BOLD); card.addView(big);
+        Engine.Call c = r.call; boolean trade = !c.call.equals("NO TRADE"); boolean buy = c.call.equals("BUY");
+        int tone = trade ? (buy ? Theme.RISE : Theme.FALL) : Theme.HAZE;
+
+        // The ticket: call word large in its colour, what to press in Olymp beside it, then the entry window draining.
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(14));
+        card.setBackground(trade ? Theme.outline(this, tone, Theme.alpha(tone, 0.08f), 14) : Theme.fill(this, CARD, 14));
+        LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.BOTTOM);
+        TextView big = Theme.title(this, trade ? c.call : "NO TRADE", trade ? 44 : 30, trade ? tone : TXT);
+        big.setIncludeFontPadding(false); top.addView(big);
         if (trade) {
-            card.addView(text(Markets.label(r.symbol) + " · confidence " + c.confidence + " · expiry " + c.expiryMinutes + " min", 13, TXT));
-            deadlineView = text("", 14, 0xFFFBBF24); deadlineView.setTypeface(Typeface.DEFAULT_BOLD); card.addView(deadlineView);
-            deadline = r.deadlineMs;
-        } else {
-            card.addView(text(Markets.label(r.symbol) + (r.missedCall != null ? " · engine saw a " + r.missedCall + " but it isn't tradeable now" : ""), 12, MUTED));
+            TextView press = text((buy ? "Press Up" : "Press Down") + "\n" + c.expiryMinutes + " min expiry", 13, TXT);
+            press.setPadding(dp(12), 0, 0, dp(4)); top.addView(press);
         }
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2); clp.topMargin = dp(8);
+        card.addView(top);
+        card.addView(text(Markets.label(r.symbol) + (trade ? "   confidence " + c.confidence.toLowerCase(Locale.US)
+                : r.missedCall != null ? "   the engine saw a " + r.missedCall + ", but it can't be taken now" : ""), 13, MUTED));
+        if (trade) {
+            windowBar = new Theme.WindowBar(this);
+            LinearLayout.LayoutParams wb = new LinearLayout.LayoutParams(-1, dp(8)); wb.topMargin = dp(12); card.addView(windowBar, wb);
+            deadlineView = Theme.title(this, "", 15, Theme.CLOCK); deadlineView.setPadding(0, dp(6), 0, 0); card.addView(deadlineView);
+            deadline = r.deadlineMs; windowBar.deadline = deadline;
+            dialView.dir = buy ? 1 : -1; dialView.deadline = deadline;
+        }
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2); clp.topMargin = dp(10);
         resultBox.addView(card, clp);
+
         if (trade) {
-            resultBox.addView(text("Entry near " + fmtNum(c.entry) + "\nWrong if " + c.invalidation + "\nSetup: " + c.setup + "\nTested: ~59% hit rate if entered within 60s, 15-min expiry", 13, TXT));
-            TextView w = text("Check Olymp's payout first: 80% needs 55.6% wins to break even. Below 80%, skip. Risk 1-2% of the account at most, and never double up after a loss.", 12, 0xFFFDE68A);
-            w.setBackground(round(0xFF422006, 8)); w.setPadding(dp(8), dp(6), dp(8), dp(6));
-            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2); wlp.topMargin = dp(6); resultBox.addView(w, wlp);
-            if ("dropped".equals(r.status)) resultBox.addView(text(r.statusNote, 12, 0xFFFDE68A));
+            LinearLayout d = new LinearLayout(this); d.setOrientation(LinearLayout.VERTICAL); d.setPadding(0, dp(8), 0, 0);
+            detail(d, "Entry near", fmtNum(c.entry));
+            detail(d, "Wrong if", c.invalidation);
+            detail(d, "Setup", c.setup);
+            detail(d, "Tested", "about 59% if entered within 60 seconds");
+            resultBox.addView(d);
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-1, -2); wlp.topMargin = dp(8);
+            resultBox.addView(Theme.caution(this, "Check Olymp's payout first: at 80% you need 55.6% wins to break even, so skip anything lower. Risk 1 to 2% of the account at most, and never double up after a loss.", 12), wlp);
+            if ("dropped".equals(r.status)) resultBox.addView(text(r.statusNote, 12, Theme.CLOCK));
         }
-        if (c.trendRead != null) resultBox.addView(text("Engine read: " + c.trendRead, 12, MUTED));
         StringBuilder sb = new StringBuilder();
-        for (String s : c.reasons) sb.append("• ").append(s).append('\n');
+        if (c.trendRead != null) sb.append("Engine read: ").append(c.trendRead).append('\n');
+        for (String s : c.reasons) sb.append("•  ").append(s).append('\n');
         if (c.candleClosedAtMs > 0) sb.append("Candle closed ").append(c.dataAgeSeconds).append("s ago. ");
         if (r.stats != null) sb.append(r.stats.graded > 0 ? "Your logged win rate: " + r.stats.winRate + "% of " + r.stats.graded + " graded calls." : "No graded calls yet (" + r.stats.pending + " waiting).");
-        TextView reasons = text(sb.toString().trim(), 12, MUTED); reasons.setPadding(0, dp(6), 0, 0); resultBox.addView(reasons);
+        TextView reasons = text(sb.toString().trim(), 12, MUTED); reasons.setPadding(0, dp(8), 0, 0); resultBox.addView(reasons);
         tick();
         if (trade && "watch".equals(source)) alert(r);
         if (panelShown) panel.post(this::placePanel);
@@ -322,12 +328,15 @@ public class BubbleService extends Service {
     }
 
     void tick() {
-        long now = System.currentTimeMillis(), next = (now / 300000 + 1) * 300000, s = (next - now + 999) / 1000;
-        clock.setText(String.format(Locale.US, "next candle %d:%02d", s / 60, s % 60));
+        long now = System.currentTimeMillis();
+        clock.setText("Candle closes in " + Theme.mmss(Theme.secondsToClose(now)));
         if (deadlineView != null && deadline > 0) {
             long left = (deadline - now) / 1000;
             deadlineView.setText(left > 0 ? "Enter within " + left + "s, or skip it" : "Entry window passed. Skip this one.");
+            if (left <= 0) deadlineView.setTextColor(MUTED);
         }
+        if (windowBar != null) windowBar.invalidate();
+        if (bubble != null) bubble.invalidate();
     }
 
     void scheduleWatch() {
