@@ -86,20 +86,31 @@ public final class CallLog {
         return sb.toString();
     }
     /** Real results of the current rule: overall, per pair, and what to do next. */
-    public static String report(JSONArray a) {
+    /** Graded calls of the current rule per pair: {wins, graded}, sorted by pair. */
+    public static java.util.TreeMap<String, int[]> perPair(JSONArray a) {
         java.util.TreeMap<String, int[]> pair = new java.util.TreeMap<>();
-        int wins = 0, graded = 0;
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i); if (o == null || !RULE.equals(o.optString("rule"))) continue;
             String res = o.optString("fixed_time_result"); if (res.isEmpty()) continue;
             int[] p = pair.get(o.optString("symbol")); if (p == null) pair.put(o.optString("symbol"), p = new int[2]);
-            p[1]++; graded++; if (res.equals("WIN")) { p[0]++; wins++; }
+            p[1]++; if (res.equals("WIN")) p[0]++;
         }
+        return pair;
+    }
+
+    public static String report(JSONArray a) { return report(a, true); }
+
+    /** withPairs false leaves out the per-pair lines, for screens that draw them as a chart. */
+    public static String report(JSONArray a, boolean withPairs) {
+        java.util.TreeMap<String, int[]> pair = perPair(a);
+        int wins = 0, graded = 0;
+        for (int[] p : pair.values()) { wins += p[0]; graded += p[1]; }
         StringBuilder sb = new StringBuilder("Since the v3 filters: ");
         if (graded == 0) return sb.append("no graded calls yet.").toString();
         double wr = Math.round(1000.0 * wins / graded) / 10.0;
-        sb.append(wr).append("% wins (").append(wins).append(" of ").append(graded).append(").\nPer pair:");
-        for (java.util.Map.Entry<String, int[]> e : pair.entrySet())
+        sb.append(wr).append("% wins (").append(wins).append(" of ").append(graded).append(").");
+        if (withPairs) sb.append("\nPer pair:");
+        if (withPairs) for (java.util.Map.Entry<String, int[]> e : pair.entrySet())
             sb.append("\n  ").append(e.getKey()).append("  ").append(e.getValue()[0]).append("/").append(e.getValue()[1])
               .append("  (").append(Math.round(100.0 * e.getValue()[0] / e.getValue()[1])).append("%)");
         if (graded >= 30 && 9L * wins < 5L * graded) // below 1/1.8, break-even at an 80% payout
