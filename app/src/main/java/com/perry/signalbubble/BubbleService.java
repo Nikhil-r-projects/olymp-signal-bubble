@@ -12,6 +12,8 @@ import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 import com.perry.signalbubble.engine.Engine;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,7 +28,7 @@ public class BubbleService extends Service {
     WindowManager wm; Handler ui; ExecutorService io;
     View bubble; WindowManager.LayoutParams bp;
     ScrollView panel; WindowManager.LayoutParams pp; boolean panelShown;
-    TextView clock, assetBtn, detected, out; LinearLayout list, resultBox; Switch watch; Button go;
+    TextView clock, assetBtn, detected, out; LinearLayout list, resultBox; Switch watch, scanAll; Button go;
     String symbol; boolean otc; long deadline; boolean busy; TextView deadlineView; Theme.WindowBar windowBar;
     final Runnable ticker = new Runnable() { public void run() {
         // Stop everything (Watch included) if "display over other apps" is turned off while running.
@@ -76,8 +78,8 @@ public class BubbleService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, BubbleService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CH_RUN).setSmallIcon(android.R.drawable.ic_menu_compass)
-                .setContentTitle("Signal bubble is on").setContentText("Calls only. It never places trades.")
-                .setContentIntent(open).addAction(new Notification.Action.Builder(null, "Stop", stop).build()).setOngoing(true).build();
+                .setContentTitle("Signal dial is on").setContentText("Calls only. It never places trades. Tap Turn off to remove it.")
+                .setContentIntent(open).addAction(new Notification.Action.Builder(null, "Turn off", stop).build()).setOngoing(true).build();
         if (Build.VERSION.SDK_INT >= 34) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(7, n);
     }
@@ -100,16 +102,22 @@ public class BubbleService extends Service {
         v.setOnClickListener(x -> onTap()); // also reached by accessibility clicks (TalkBack, Switch Access)
         final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         v.setOnTouchListener(new View.OnTouchListener() {
-            float sx, sy; int ox, oy; boolean moved;
+            float sx, sy; int ox, oy; boolean moved, longPressed;
+            final Runnable longPress = () -> { longPressed = true; turnOff(); };
             @Override public boolean onTouch(View view, MotionEvent e) {
                 switch (e.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN: sx = e.getRawX(); sy = e.getRawY(); ox = bp.x; oy = bp.y; moved = false; return true;
+                    case MotionEvent.ACTION_DOWN: sx = e.getRawX(); sy = e.getRawY(); ox = bp.x; oy = bp.y; moved = false; longPressed = false;
+                        ui.postDelayed(longPress, ViewConfiguration.getLongPressTimeout() * 2L); return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
                         if (!moved && Math.hypot(dx, dy) < slop) return true;
+                        ui.removeCallbacks(longPress);
                         moved = true; bp.x = (int) (ox + dx); bp.y = (int) (oy + dy); clampBubble();
                         wm.updateViewLayout(bubble, bp); if (panelShown) placePanel(); return true;
+                    case MotionEvent.ACTION_CANCEL: ui.removeCallbacks(longPress); return true;
                     case MotionEvent.ACTION_UP:
+                        ui.removeCallbacks(longPress);
+                        if (longPressed) return true;
                         if (moved) Prefs.setBubble(BubbleService.this, bp.x, bp.y); else view.performClick(); // click listener runs onTap()
                         return true;
                 }
@@ -117,6 +125,12 @@ public class BubbleService extends Service {
             }
         });
         wm.addView(bubble, bp);
+    }
+
+    /** Removes the dial and stops checking. Start it again from the app. */
+    void turnOff() {
+        Toast.makeText(this, "Signal dial off. Start it again from the Signal Bubble app.", Toast.LENGTH_SHORT).show();
+        stopSelf();
     }
 
     void clampBubble() {
@@ -136,6 +150,8 @@ public class BubbleService extends Service {
         LinearLayout hd = new LinearLayout(this); hd.setGravity(Gravity.CENTER_VERTICAL);
         clock = Theme.title(this, "", 15, Theme.CLOCK); clock.setTypeface(Theme.display(this, false));
         hd.addView(clock, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView off = Theme.title(this, "Turn off", 14, Theme.FALL); off.setPadding(dp(10), dp(6), dp(6), dp(6));
+        off.setContentDescription("Turn off the dial"); off.setOnClickListener(v -> turnOff()); hd.addView(off);
         TextView close = text("✕", 18, MUTED); close.setContentDescription("Close panel"); close.setPadding(dp(12), dp(4), dp(4), dp(4));
         close.setOnClickListener(v -> hidePanel()); hd.addView(close);
         col.addView(hd);
@@ -168,6 +184,14 @@ public class BubbleService extends Service {
         watch.setPadding(0, dp(6), 0, dp(4));
         watch.setOnCheckedChangeListener((b, on) -> { ((Theme.Dial) bubble).watching = on; bubble.invalidate(); scheduleWatch(); });
         col.addView(watch);
+
+        scanAll = new Switch(this); scanAll.setText("Scan all pairs, not just this one"); scanAll.setTextColor(TXT); scanAll.setTextSize(14);
+        scanAll.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme.PAPER));
+        scanAll.setTrackTintList(new android.content.res.ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Theme.RISE, Theme.LINE}));
+        scanAll.setPadding(0, dp(2), 0, dp(4)); scanAll.setChecked(Prefs.scanAll(this));
+        scanAll.setOnCheckedChangeListener((b, on) -> { Prefs.setScanAll(this, on); go.setText(on ? "Scan" : "Analyse"); });
+        col.addView(scanAll);
+        if (scanAll.isChecked()) go.setText("Scan");
 
         resultBox = new LinearLayout(this); resultBox.setOrientation(LinearLayout.VERTICAL); col.addView(resultBox);
 
@@ -222,6 +246,7 @@ public class BubbleService extends Service {
 
     // ------------------------------------------------------------ calls
     void runCheck(String source) {
+        if (scanAll != null && scanAll.isChecked()) { runScan(source); return; }
         if (busy) return; busy = true;
         go.setEnabled(false); go.setText("…");
         resultBox.removeAllViews(); resultBox.addView(text("Pulling live 5-minute candles for " + symbol + "…", 13, MUTED));
@@ -234,7 +259,7 @@ public class BubbleService extends Service {
             ui.post(() -> {
                 // The service may have stopped (overlay permission revoked) while the request was in flight.
                 if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
-                busy = false; go.setEnabled(true); go.setText("Analyse");
+                busy = false; go.setEnabled(true); go.setText(scanAll.isChecked() ? "Scan" : "Analyse");
                 // The asset changed while this request was running: drop the stale result. An OTC asset gets
                 // its NO TRADE at once (no network request); any other asset waits for the next tap or Watch tick.
                 if (!sym.equals(symbol) || o != otc) {
@@ -246,6 +271,68 @@ public class BubbleService extends Service {
             });
         });
     }
+
+    void runScan(String source) {
+        if (busy) return; busy = true;
+        go.setEnabled(false); go.setText("…");
+        final List<String> syms = Analyzer.scanList(System.currentTimeMillis());
+        resultBox.removeAllViews();
+        if (syms.isEmpty()) {
+            busy = false; go.setEnabled(true); go.setText("Scan");
+            resultBox.addView(text("The free plan's 8 checks for this minute are used up. Scan again in a minute.", 13, MUTED)); return;
+        }
+        resultBox.addView(text("Checking " + syms.size() + " pairs at this candle close…", 13, MUTED));
+        io.execute(() -> {
+            List<Analyzer.Result> rs = Analyzer.scan(this, syms, source);
+            ui.post(() -> {
+                if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
+                busy = false; go.setEnabled(true); go.setText(scanAll.isChecked() ? "Scan" : "Analyse");
+                renderScan(rs, syms.size(), source);
+            });
+        });
+    }
+
+    /** Lists the pairs that have an entry now; tapping one shows its full ticket. */
+    void renderScan(List<Analyzer.Result> rs, int asked, String source) {
+        resultBox.removeAllViews(); deadlineView = null; windowBar = null; deadline = 0;
+        Theme.Dial dialView = (Theme.Dial) bubble; dialView.dir = 0; dialView.deadline = 0;
+        List<Analyzer.Result> hits = new ArrayList<>(); StringBuilder none = new StringBuilder(), failed = new StringBuilder();
+        for (Analyzer.Result r : rs) {
+            if (!r.ok) { failed.append(r.symbol).append(": ").append(r.error).append('\n'); continue; }
+            if (!r.call.call.equals("NO TRADE")) hits.add(r);
+            else { if (none.length() > 0) none.append(", "); none.append(r.symbol); }
+        }
+        TextView head = Theme.title(this, hits.isEmpty() ? "No entry on any pair" : hits.size() == 1 ? "1 pair has an entry" : hits.size() + " pairs have an entry", 20, hits.isEmpty() ? TXT : Theme.RISE);
+        head.setPadding(0, dp(10), 0, dp(4)); resultBox.addView(head);
+        for (Analyzer.Result r : hits) {
+            boolean buy = r.call.call.equals("BUY"); int tone = buy ? Theme.RISE : Theme.FALL;
+            LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Theme.outline(this, tone, Theme.alpha(tone, 0.08f), 12)); row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            TextView call = Theme.title(this, r.call.call, 22, tone); row.addView(call, new LinearLayout.LayoutParams(dp(70), -2));
+            TextView pair = Theme.title(this, Markets.label(r.symbol), 16, TXT); row.addView(pair, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(text("Open", 13, MUTED));
+            row.setContentDescription(r.call.call + " " + r.symbol + ". Tap for the full call.");
+            row.setOnClickListener(v -> { symbol = r.symbol; otc = false; Prefs.setLastSymbol(this, r.symbol); refreshAsset("From the scan."); render(r, "scan"); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(6); resultBox.addView(row, lp);
+        }
+        if (!hits.isEmpty()) {
+            Analyzer.Result first = hits.get(0);
+            dialView.dir = first.call.call.equals("BUY") ? 1 : -1; dialView.deadline = first.deadlineMs;
+            resultBox.addView(Theme.caution(this, "Switch Olymp to that pair before you trade, and enter within 60 seconds of the close or skip it.", 12), gapTop(8));
+        }
+        StringBuilder sb = new StringBuilder();
+        if (none.length() > 0) sb.append("No trade: ").append(none).append(".\n");
+        if (asked < tradableCount()) sb.append("Checked ").append(asked).append(" pairs to stay inside the free plan's 8 a minute; a different one sits out each candle.\n");
+        if (hits.isEmpty()) sb.append("In testing, only about 5 or 6 entries came up per weekday across all 9 pairs, so most candles have none.\n");
+        if (failed.length() > 0) sb.append(failed);
+        TextView foot = text(sb.toString().trim(), 12, MUTED); foot.setPadding(0, dp(8), 0, 0); resultBox.addView(foot);
+        if (!hits.isEmpty() && "watch".equals(source)) alert(hits.get(0));
+        if (panelShown) panel.post(this::placePanel);
+    }
+
+    static int tradableCount() { int n = 0; for (String x : Markets.symbols()) if (Markets.tradable(x)) n++; return n; }
+
+    LinearLayout.LayoutParams gapTop(int d) { LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(d); return lp; }
 
     static String fmtNum(double x) { return Double.isNaN(x) ? "" : Engine.g6(x); }
 

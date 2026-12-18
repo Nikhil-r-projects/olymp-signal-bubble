@@ -25,7 +25,51 @@ public final class Analyzer {
 
     static final class ApiError extends Exception { final String code; ApiError(String code, String msg) { super(msg); this.code = code; } }
 
+    /** Twelve Data's free plan allows 8 requests a minute. Every request goes through here so the app never
+     *  sends a 9th one inside a minute (scanning all pairs would otherwise hit the limit). */
+    static final int PER_MINUTE = 8;
+    private static final ArrayDeque<Long> SENT = new ArrayDeque<>();
+    static void takeSlot() throws ApiError {
+        synchronized (SENT) {
+            long now = System.currentTimeMillis();
+            while (!SENT.isEmpty() && now - SENT.peekFirst() >= 60000) SENT.pollFirst();
+            if (SENT.size() >= PER_MINUTE) {
+                long wait = (60000 - (now - SENT.peekFirst()) + 999) / 1000;
+                throw new ApiError("RATE_LOCAL", "Holding back to stay inside the free plan's 8 checks a minute. Try again in " + wait + "s.");
+            }
+            SENT.addLast(now);
+        }
+    }
+    /** Free slots left in the current minute. */
+    static int slotsLeft() {
+        synchronized (SENT) {
+            long now = System.currentTimeMillis();
+            while (!SENT.isEmpty() && now - SENT.peekFirst() >= 60000) SENT.pollFirst();
+            return PER_MINUTE - SENT.size();
+        }
+    }
+
+    // Candles already downloaded this session, per pair. After the first full download only the newest few candles
+    // are fetched, so scanning every pair at each close stays light on mobile data.
+    static final int KEEP = 5000;
+    private static final Map<String, TreeMap<Long, Engine.Bar>> CACHE = new HashMap<>();
+
+    /** Up to 5,000 recent candles for a pair: from the cache topped up with the newest candles, or a full download. */
+    public static List<Engine.Bar> history(String symbol, String key) throws ApiError {
+        TreeMap<Long, Engine.Bar> have;
+        synchronized (CACHE) { have = CACHE.get(symbol); have = have == null ? null : new TreeMap<>(have); }
+        long now = System.currentTimeMillis();
+        boolean fresh = have != null && have.size() >= MIN_BARS && now - have.lastKey() < 4 * 3600_000L;
+        List<Engine.Bar> got = fetch(symbol, key, fresh ? 60 : KEEP);
+        if (!fresh) have = new TreeMap<>();
+        for (Engine.Bar b : got) have.put(b.ts, b); // newer copy of a candle replaces the older one (it may have been still forming)
+        while (have.size() > KEEP) have.pollFirstEntry();
+        synchronized (CACHE) { CACHE.put(symbol, have); }
+        return new ArrayList<>(have.values());
+    }
+
     public static List<Engine.Bar> fetch(String symbol, String key, int outputsize) throws ApiError {
+        takeSlot();
         HttpURLConnection con = null;
         try {
             String url = "https://api.twelvedata.com/time_series?symbol=" + URLEncoder.encode(symbol, "UTF-8")
@@ -45,7 +89,7 @@ public final class Analyzer {
                 throw new ApiError("API", "Twelve Data: " + j.optString("message", "request failed"));
             }
             JSONArray v = j.optJSONArray("values");
-            if (v == null || v.length() < 300) throw new ApiError("DATA", "Not enough candle history came back for this asset.");
+            if (v == null || v.length() < Math.min(300, outputsize)) throw new ApiError("DATA", "Not enough candle history came back for this asset.");
             SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
             List<Engine.Bar> bars = new ArrayList<>();
@@ -90,7 +134,7 @@ public final class Analyzer {
         String key = Prefs.key(ctx);
         if (key.isEmpty()) { r.errorCode = "NO_KEY"; r.error = "Add your free Twelve Data API key in the app first."; return r; }
         List<Engine.Bar> raw;
-        try { raw = fetch(symbol, key, 5000); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
+        try { raw = history(symbol, key); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
         long now = System.currentTimeMillis();
         Engine.Analysis an = Engine.analyzeLatest(raw, "fx", now);
         Engine.Call c = an.call;
@@ -178,11 +222,37 @@ public final class Analyzer {
         StringBuilder err = new StringBuilder(); int n = 0;
         for (String s : syms) {
             if (n++ >= 7) break;
-            try { grade(log, s, Engine.analyzeLatest(fetch(s, key, 5000), "fx", System.currentTimeMillis()).features); }
+            try { grade(log, s, Engine.analyzeLatest(history(s, key), "fx", System.currentTimeMillis()).features); }
             catch (ApiError e) { err.append(s).append(": ").append(e.getMessage()).append(' '); }
         }
         CallLog.write(ctx, log);
         return err.length() == 0 ? "Done." : "Some failed: " + err;
     }
+    /** Pairs to scan at this candle: every tested pair, at most as many as the free plan allows this minute.
+     *  When one has to be left out, a different one is left out at each candle so every pair gets its turn. */
+    public static List<String> scanList(long now) {
+        List<String> all = new ArrayList<>();
+        for (String s : Markets.symbols()) if (Markets.tradable(s)) all.add(s);
+        int room = Math.min(all.size(), slotsLeft());
+        if (room >= all.size()) return all;
+        int start = (int) ((now / 300000) % all.size());
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < room; i++) out.add(all.get((start + i) % all.size()));
+        return out;
+    }
+
+    /** Checks each pair in turn. Results come back in the same order; failed checks carry their error. */
+    public static List<Result> scan(Context ctx, List<String> syms, String source) {
+        List<Result> out = new ArrayList<>();
+        for (String s : syms) {
+            Result r;
+            try { r = analyze(ctx, s, false, source); }
+            catch (Exception e) { r = new Result(); r.symbol = s; r.error = "Something went wrong: " + e.getMessage(); }
+            out.add(r);
+            if ("BAD_KEY".equals(r.errorCode) || "NO_KEY".equals(r.errorCode) || "TAMPERED".equals(r.errorCode)) break;
+        }
+        return out;
+    }
+
     private Analyzer() {}
 }
