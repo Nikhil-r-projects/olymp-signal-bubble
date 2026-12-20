@@ -26,18 +26,28 @@ public final class Analyzer {
     static final class ApiError extends Exception { final String code; ApiError(String code, String msg) { super(msg); this.code = code; } }
 
     /** Twelve Data's free plan allows 8 requests a minute. Every request goes through here so the app never
-     *  sends a 9th one inside a minute (scanning all pairs would otherwise hit the limit). */
+     *  sends a 9th one inside a minute. When the minute is full it waits for the next free slot, up to maxWaitMs,
+     *  rather than failing at once. */
     static final int PER_MINUTE = 8;
+    /** How long a check may wait for a free slot. Kept well inside the 60-second entry window. */
+    static final long MAX_WAIT_MS = 20000;
     private static final ArrayDeque<Long> SENT = new ArrayDeque<>();
-    static void takeSlot() throws ApiError {
-        synchronized (SENT) {
-            long now = System.currentTimeMillis();
-            while (!SENT.isEmpty() && now - SENT.peekFirst() >= 60000) SENT.pollFirst();
-            if (SENT.size() >= PER_MINUTE) {
-                long wait = (60000 - (now - SENT.peekFirst()) + 999) / 1000;
-                throw new ApiError("RATE_LOCAL", "Holding back to stay inside the free plan's 8 checks a minute. Try again in " + wait + "s.");
+    /** When this thread's last request was sent. */
+    private static final ThreadLocal<Long> LAST_SENT = new ThreadLocal<Long>() { @Override protected Long initialValue() { return 0L; } };
+    static void takeSlot(long maxWaitMs) throws ApiError {
+        long giveUp = System.currentTimeMillis() + maxWaitMs;
+        while (true) {
+            long wait;
+            synchronized (SENT) {
+                long now = System.currentTimeMillis();
+                while (!SENT.isEmpty() && now - SENT.peekFirst() >= 60000) SENT.pollFirst();
+                if (SENT.size() < PER_MINUTE) { SENT.addLast(now); LAST_SENT.set(now); return; }
+                wait = 60000 - (now - SENT.peekFirst()) + 50;
+                if (now + wait > giveUp) {
+                    throw new ApiError("RATE_LOCAL", "Holding back to stay inside the free plan's 8 checks a minute. Try again in " + ((wait + 999) / 1000) + "s.");
+                }
             }
-            SENT.addLast(now);
+            try { Thread.sleep(wait); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new ApiError("RATE_LOCAL", "Stopped while waiting for a free check."); }
         }
     }
     /** Free slots left in the current minute. */
@@ -52,24 +62,43 @@ public final class Analyzer {
     // Candles already downloaded this session, per pair. After the first full download only the newest few candles
     // are fetched, so scanning every pair at each close stays light on mobile data.
     static final int KEEP = 5000;
+    static final long BAR_MS = 300000;
     private static final Map<String, TreeMap<Long, Engine.Bar>> CACHE = new HashMap<>();
+    /** When each pair was last downloaded. */
+    private static final Map<String, Long> FETCHED = new HashMap<>();
 
-    /** Up to 5,000 recent candles for a pair: from the cache topped up with the newest candles, or a full download. */
-    public static List<Engine.Bar> history(String symbol, String key) throws ApiError {
-        TreeMap<Long, Engine.Bar> have;
-        synchronized (CACHE) { have = CACHE.get(symbol); have = have == null ? null : new TreeMap<>(have); }
+    /** True if the cache was filled after the latest candle closed and holds that closed candle in full,
+     *  so no request is needed (a candle saved while still forming doesn't count). */
+    static boolean hasLatest(TreeMap<Long, Engine.Bar> have, Long fetchedAt, long now) {
+        long closedAt = (now / BAR_MS) * BAR_MS;
+        return have != null && fetchedAt != null && fetchedAt >= closedAt && have.size() >= MIN_BARS && have.containsKey(closedAt - BAR_MS);
+    }
+    /** True if this pair can be checked now without using one of the 8 checks a minute. */
+    static boolean cached(String symbol, long now) { synchronized (CACHE) { return hasLatest(CACHE.get(symbol), FETCHED.get(symbol), now); } }
+
+    /** Up to 5,000 recent candles for a pair: from the cache (no request at all if it already has the latest closed
+     *  candle, so tapping again within the same candle is free), topped up with the newest candles, or a full download. */
+    public static List<Engine.Bar> history(String symbol, String key) throws ApiError { return history(symbol, key, MAX_WAIT_MS); }
+
+    public static List<Engine.Bar> history(String symbol, String key, long maxWaitMs) throws ApiError {
+        TreeMap<Long, Engine.Bar> have; Long fetchedAt;
+        synchronized (CACHE) { have = CACHE.get(symbol); have = have == null ? null : new TreeMap<>(have); fetchedAt = FETCHED.get(symbol); }
         long now = System.currentTimeMillis();
+        if (hasLatest(have, fetchedAt, now)) return new ArrayList<>(have.values());
         boolean fresh = have != null && have.size() >= MIN_BARS && now - have.lastKey() < 4 * 3600_000L;
-        List<Engine.Bar> got = fetch(symbol, key, fresh ? 60 : KEEP);
+        List<Engine.Bar> got = fetch(symbol, key, fresh ? 60 : KEEP, maxWaitMs);
+        long gotAt = LAST_SENT.get(); // when the request went out: the data is at least this fresh
         if (!fresh) have = new TreeMap<>();
         for (Engine.Bar b : got) have.put(b.ts, b); // newer copy of a candle replaces the older one (it may have been still forming)
         while (have.size() > KEEP) have.pollFirstEntry();
-        synchronized (CACHE) { CACHE.put(symbol, have); }
+        synchronized (CACHE) { CACHE.put(symbol, have); FETCHED.put(symbol, gotAt); }
         return new ArrayList<>(have.values());
     }
 
-    public static List<Engine.Bar> fetch(String symbol, String key, int outputsize) throws ApiError {
-        takeSlot();
+    public static List<Engine.Bar> fetch(String symbol, String key, int outputsize) throws ApiError { return fetch(symbol, key, outputsize, MAX_WAIT_MS); }
+
+    public static List<Engine.Bar> fetch(String symbol, String key, int outputsize, long maxWaitMs) throws ApiError {
+        takeSlot(maxWaitMs);
         HttpURLConnection con = null;
         try {
             String url = "https://api.twelvedata.com/time_series?symbol=" + URLEncoder.encode(symbol, "UTF-8")
@@ -120,7 +149,9 @@ public final class Analyzer {
     /** Candles needed for the 4-hour trend to match full history (99.7% agreement at 5,000 in testing). */
     static final int MIN_BARS = 4000;
 
-    public static Result analyze(Context ctx, String symbol, boolean otc, String source) {
+    public static Result analyze(Context ctx, String symbol, boolean otc, String source) { return analyze(ctx, symbol, otc, source, MAX_WAIT_MS); }
+
+    public static Result analyze(Context ctx, String symbol, boolean otc, String source, long maxWaitMs) {
         Result r = new Result(); r.symbol = symbol;
         String status = Markets.STATUS.get(symbol);
         if (status == null) { r.errorCode = "UNSUPPORTED"; r.error = symbol + " isn't supported. Pick a forex pair or gold."; return r; }
@@ -134,7 +165,7 @@ public final class Analyzer {
         String key = Prefs.key(ctx);
         if (key.isEmpty()) { r.errorCode = "NO_KEY"; r.error = "Add your free Twelve Data API key in the app first."; return r; }
         List<Engine.Bar> raw;
-        try { raw = history(symbol, key); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
+        try { raw = history(symbol, key, maxWaitMs); } catch (ApiError e) { r.errorCode = e.code; r.error = e.getMessage(); return r; }
         long now = System.currentTimeMillis();
         Engine.Analysis an = Engine.analyzeLatest(raw, "fx", now);
         Engine.Call c = an.call;
@@ -228,25 +259,37 @@ public final class Analyzer {
         CallLog.write(ctx, log);
         return err.length() == 0 ? "Done." : "Some failed: " + err;
     }
-    /** Pairs to scan at this candle: every tested pair, at most as many as the free plan allows this minute.
-     *  When one has to be left out, a different one is left out at each candle so every pair gets its turn. */
+    /** Pairs to scan at this candle: every tested pair. Pairs already fetched for this candle come first (they cost
+     *  nothing), then the rest, starting at a different pair each candle so that, when the free plan's 8 checks
+     *  a minute run out, a different pair sits out each time. */
     public static List<String> scanList(long now) {
         List<String> all = new ArrayList<>();
         for (String s : Markets.symbols()) if (Markets.tradable(s)) all.add(s);
-        int room = Math.min(all.size(), slotsLeft());
-        if (room >= all.size()) return all;
-        int start = (int) ((now / 300000) % all.size());
-        List<String> out = new ArrayList<>();
-        for (int i = 0; i < room; i++) out.add(all.get((start + i) % all.size()));
+        int start = (int) ((now / BAR_MS) % all.size());
+        List<String> rotated = new ArrayList<>(), out = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) rotated.add(all.get((start + i) % all.size()));
+        for (String s : rotated) if (cached(s, now)) out.add(s);
+        for (String s : rotated) if (!out.contains(s)) out.add(s);
         return out;
     }
 
-    /** Checks each pair in turn. Results come back in the same order; failed checks carry their error. */
-    public static List<Result> scan(Context ctx, List<String> syms, String source) {
+    public interface Progress { void update(String msg); }
+
+    /** Checks each pair in turn, waiting for free checks where needed, but never past ~25 seconds after the scan
+     *  starts, so the calls still land inside the 60-second entry window. Pairs that can't get a check in time
+     *  come back with errorCode RATE_LOCAL ("sat out"). Results come back in the same order. */
+    public static List<Result> scan(Context ctx, List<String> syms, String source, Progress progress) {
         List<Result> out = new ArrayList<>();
-        for (String s : syms) {
+        long stopAt = System.currentTimeMillis() + 25000;
+        for (int i = 0; i < syms.size(); i++) {
+            String s = syms.get(i);
+            long now = System.currentTimeMillis();
+            if (progress != null) {
+                boolean wait = !cached(s, now) && slotsLeft() == 0;
+                progress.update((wait ? "Waiting for a free check (8 a minute on the free plan)… " : "Checking… ") + (i + 1) + " of " + syms.size() + ": " + s);
+            }
             Result r;
-            try { r = analyze(ctx, s, false, source); }
+            try { r = analyze(ctx, s, false, source, Math.max(0, stopAt - now)); }
             catch (Exception e) { r = new Result(); r.symbol = s; r.error = "Something went wrong: " + e.getMessage(); }
             out.add(r);
             if ("BAD_KEY".equals(r.errorCode) || "NO_KEY".equals(r.errorCode) || "TAMPERED".equals(r.errorCode)) break;

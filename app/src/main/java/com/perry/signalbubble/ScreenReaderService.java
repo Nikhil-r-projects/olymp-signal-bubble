@@ -2,6 +2,7 @@ package com.perry.signalbubble;
 
 import android.accessibilityservice.AccessibilityService;
 import android.graphics.Rect;
+import android.text.TextUtils;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -26,36 +27,71 @@ public class ScreenReaderService extends AccessibilityService {
 
     public static boolean enabled() { return instance != null; }
 
-    /** Reads visible text from the app windows under the bubble and picks the most prominent asset name. */
-    public static AssetDetector.Hit readAsset() {
+    /** What one read found: the asset (or null), and how much Olymp text was visible, to explain a miss. */
+    public static final class Read {
+        public AssetDetector.Hit hit; public boolean olympVisible; public int texts; public final List<String> sample = new ArrayList<>();
+    }
+
+    static boolean isOlymp(CharSequence pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toString();
+        return OLYMP.contains(p) || p.toLowerCase(java.util.Locale.US).contains("olymp");
+    }
+
+    /** Reads visible text from the Olymp Trade window under the bubble and picks the most prominent asset name. */
+    public static Read readAsset() {
+        Read out = new Read();
         ScreenReaderService s = instance;
-        if (s == null) return null;
+        if (s == null) return out;
         List<String> texts = new ArrayList<>(); List<Float> weights = new ArrayList<>();
         try {
             List<AccessibilityWindowInfo> ws = s.getWindows();
-            boolean any = false;
             for (AccessibilityWindowInfo w : ws) {
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 AccessibilityNodeInfo root = w.getRoot();
-                if (root == null || !OLYMP.contains(String.valueOf(root.getPackageName()))) continue;
-                walk(root, texts, weights, 0); any = true;
+                if (root == null || !isOlymp(root.getPackageName())) continue;
+                walk(root, texts, weights); out.olympVisible = true;
             }
-            if (!any) {
+            if (!out.olympVisible) {
                 AccessibilityNodeInfo root = s.getRootInActiveWindow();
-                if (root != null && OLYMP.contains(String.valueOf(root.getPackageName()))) walk(root, texts, weights, 0);
+                if (root != null && isOlymp(root.getPackageName())) { walk(root, texts, weights); out.olympVisible = true; }
             }
         } catch (Exception ignored) { }
-        return AssetDetector.best(texts, weights);
+        out.texts = texts.size();
+        for (String t : texts) {
+            if (out.sample.size() >= 8) break;
+            if (t.length() <= 30 && t.matches("(?s).*[A-Za-z]{2}.*") && !out.sample.contains(t)) out.sample.add(t);
+        }
+        out.hit = AssetDetector.best(texts, weights);
+        return out;
     }
 
-    static void walk(AccessibilityNodeInfo n, List<String> texts, List<Float> weights, int depth) {
-        if (n == null || depth > 60 || texts.size() > 4000) return;
-        if (n.isVisibleToUser()) {
-            Rect r = new Rect(); n.getBoundsInScreen(r);
-            float w = r.height() - r.top / 1000f; // taller text first, then higher on the screen
-            if (n.getText() != null) { texts.add(n.getText().toString()); weights.add(w); }
-            if (n.getContentDescription() != null) { texts.add(n.getContentDescription().toString()); weights.add(w - 0.5f); }
+    /** Collects every visible text and content description, plus the joined text of small groups
+     *  (so a pill drawn as "AI Global Index" and "85%" in two views is also seen as "AI Global Index 85%"). */
+    static List<String> walk(AccessibilityNodeInfo n, List<String> texts, List<Float> weights) { return walk(n, texts, weights, 0); }
+
+    static List<String> walk(AccessibilityNodeInfo n, List<String> texts, List<Float> weights, int depth) {
+        List<String> mine = new ArrayList<>();
+        if (n == null || depth > 150 || texts.size() > 6000) return mine;
+        boolean vis = n.isVisibleToUser();
+        Rect r = new Rect(); n.getBoundsInScreen(r);
+        // taller first, then higher on the screen, then further left (the open asset's pill is the first one)
+        float w = r.height() - r.top / 1000f - Math.max(0, r.left) / 1000000f;
+        if (vis) {
+            if (n.getText() != null && n.getText().length() > 0) { String t = n.getText().toString(); texts.add(t); weights.add(w); mine.add(t); }
+            if (n.getContentDescription() != null && n.getContentDescription().length() > 0) {
+                String t = n.getContentDescription().toString(); texts.add(t); weights.add(w - 0.5f);
+                if (mine.isEmpty()) mine.add(t);
+            }
         }
-        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), texts, weights, depth + 1);
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo c = n.getChild(i);
+            if (c != null) mine.addAll(walk(c, texts, weights, depth + 1));
+        }
+        if (vis && mine.size() >= 2 && mine.size() <= 4) {
+            String joined = TextUtils.join(" ", mine).trim();
+            if (joined.length() <= 60) { texts.add(joined); weights.add(w); }
+        }
+        return mine;
     }
 }
