@@ -29,6 +29,8 @@ public class BubbleService extends Service {
     View bubble; WindowManager.LayoutParams bp;
     ScrollView panel; WindowManager.LayoutParams pp; boolean panelShown;
     TextView clock, assetBtn, detected, out; LinearLayout list, resultBox; Switch watch, scanAll; Button go;
+    /** Set when the Olymp screen shows an asset this app can't analyse (e.g. "AI Global Index"); null otherwise. */
+    String foreign; boolean foreignSynthetic;
     String symbol; boolean otc; long deadline; boolean busy; TextView deadlineView; Theme.WindowBar windowBar;
     final Runnable ticker = new Runnable() { public void run() {
         // Stop everything (Watch included) if "display over other apps" is turned off while running.
@@ -172,7 +174,7 @@ public class BubbleService extends Service {
             boolean ok = Markets.tradable(s);
             TextView t = text(Markets.label(s) + ("dropped".equals(Markets.STATUS.get(s)) ? "   skipped, lost in testing" : "study".equals(Markets.STATUS.get(s)) ? "   study only" : ""), 15, ok ? TXT : MUTED);
             t.setPadding(dp(12), dp(10), dp(12), dp(10));
-            t.setOnClickListener(v -> { symbol = s; otc = false; Prefs.setLastSymbol(this, s); list.setVisibility(View.GONE); refreshAsset("Picked by hand."); });
+            t.setOnClickListener(v -> { symbol = s; otc = false; foreign = null; Prefs.setLastSymbol(this, s); list.setVisibility(View.GONE); refreshAsset("Picked by hand."); });
             list.addView(t);
         }
         col.addView(list);
@@ -205,7 +207,7 @@ public class BubbleService extends Service {
     }
 
     void refreshAsset(String note) {
-        assetBtn.setText(Markets.label(symbol) + (otc ? " (OTC)" : "") + "   ▾");
+        assetBtn.setText(foreign != null ? foreign + "   ▾" : Markets.label(symbol) + (otc ? " (OTC)" : "") + "   ▾");
         if (note != null) detected.setText(note);
     }
 
@@ -233,21 +235,46 @@ public class BubbleService extends Service {
             if (verbose) refreshAsset("Auto-read is off, so pick the asset above. You can turn on screen reading in the app.");
             return;
         }
-        AssetDetector.Hit h = ScreenReaderService.readAsset();
-        if (h != null && Markets.STATUS.containsKey(h.symbol)) {
-            symbol = h.symbol; otc = h.otc; Prefs.setLastSymbol(this, symbol);
+        ScreenReaderService.Read rd = ScreenReaderService.readAsset();
+        AssetDetector.Hit h = rd.hit;
+        if (h != null && h.symbol != null && Markets.STATUS.containsKey(h.symbol)) {
+            symbol = h.symbol; otc = h.otc; foreign = null; Prefs.setLastSymbol(this, symbol);
             refreshAsset("Read from the screen: " + h.symbol + (h.otc ? " (OTC)" : "") + ". Wrong? Pick it above.");
         } else if (h != null && h.otc) {
-            otc = true; // unsupported OTC asset: force NO TRADE rather than reusing the previous asset
-            refreshAsset("Screen shows " + h.symbol + " (OTC), which isn't supported. NO TRADE until you pick an asset.");
-        } else if (h != null) refreshAsset("Screen shows " + h.symbol + ", which isn't supported. Using " + symbol + ".");
-        else refreshAsset("Couldn't read the asset on screen. Pick it above.");
+            otc = true; foreign = null; // unsupported OTC asset: force NO TRADE rather than reusing the previous asset
+            refreshAsset("Screen shows " + h.name + " (OTC), which isn't supported. NO TRADE until you pick an asset.");
+        } else if (h != null) {
+            // Not a market with outside price data (Olymp's own indices, stocks, crypto, other pairs): say so plainly.
+            foreign = h.name; foreignSynthetic = h.synthetic;
+            refreshAsset(foreignSynthetic ? "Screen shows " + h.name + ", an Olymp Trade made-up index. Can't analyse it." : "Screen shows " + h.name + ", which this app doesn't analyse.");
+        } else if (!rd.olympVisible) {
+            if (verbose) refreshAsset("Screen reading is on, but Olymp Trade isn't open under the dial. Pick the asset above.");
+        } else if (rd.texts == 0) {
+            refreshAsset("Olymp Trade isn't sharing any screen text right now. Pick the asset above.");
+        } else {
+            refreshAsset("Couldn't find the asset name in Olymp's screen text. Pick it above." + (verbose && !rd.sample.isEmpty() ? "\nSeen: " + TextUtils.join(" · ", rd.sample) : ""));
+        }
+    }
+
+    /** A plain card for an asset this app can't analyse, instead of a call. */
+    void renderForeign() {
+        resultBox.removeAllViews(); deadlineView = null; windowBar = null; deadline = 0;
+        Theme.Dial dialView = (Theme.Dial) bubble; dialView.dir = 0; dialView.deadline = 0;
+        TextView head = Theme.title(this, "Can't analyse " + foreign, 18, TXT); head.setPadding(0, dp(10), 0, dp(4)); resultBox.addView(head);
+        String why = foreignSynthetic
+                ? foreign + " is one of Olymp Trade's own made-up indices. Its price is made inside Olymp Trade and exists nowhere else, so there is no outside market data to check it against, and the rule was never tested on it."
+                : foreign + " isn't one of the markets this app was tested on, so it gives no calls for it.";
+        resultBox.addView(text(why, 13, MUTED));
+        resultBox.addView(Theme.caution(this, "Switch Olymp to a forex pair or gold (EUR/USD, GBP/USD, USD/JPY, gold, USD/CHF, EUR/JPY, GBP/JPY, EUR/GBP or AUD/JPY), or turn on Scan all pairs.", 12), gapTop(8));
+        if (panelShown) panel.post(this::placePanel);
     }
 
     // ------------------------------------------------------------ calls
     void runCheck(String source) {
         if (scanAll != null && scanAll.isChecked()) { runScan(source); return; }
-        if (busy) return; busy = true;
+        if (busy) return;
+        if (foreign != null) { renderForeign(); return; }
+        busy = true;
         go.setEnabled(false); go.setText("…");
         resultBox.removeAllViews(); resultBox.addView(text("Pulling live 5-minute candles for " + symbol + "…", 13, MUTED));
         final String sym = symbol; final boolean o = otc;
@@ -260,6 +287,7 @@ public class BubbleService extends Service {
                 // The service may have stopped (overlay permission revoked) while the request was in flight.
                 if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
                 busy = false; go.setEnabled(true); go.setText(scanAll.isChecked() ? "Scan" : "Analyse");
+                if (foreign != null) { renderForeign(); return; }
                 // The asset changed while this request was running: drop the stale result. An OTC asset gets
                 // its NO TRADE at once (no network request); any other asset waits for the next tap or Watch tick.
                 if (!sym.equals(symbol) || o != otc) {
@@ -277,13 +305,10 @@ public class BubbleService extends Service {
         go.setEnabled(false); go.setText("…");
         final List<String> syms = Analyzer.scanList(System.currentTimeMillis());
         resultBox.removeAllViews();
-        if (syms.isEmpty()) {
-            busy = false; go.setEnabled(true); go.setText("Scan");
-            resultBox.addView(text("The free plan's 8 checks for this minute are used up. Scan again in a minute.", 13, MUTED)); return;
-        }
-        resultBox.addView(text("Checking " + syms.size() + " pairs at this candle close…", 13, MUTED));
+        final TextView progress = text("Checking " + syms.size() + " pairs at this candle close…", 13, MUTED);
+        resultBox.addView(progress);
         io.execute(() -> {
-            List<Analyzer.Result> rs = Analyzer.scan(this, syms, source);
+            List<Analyzer.Result> rs = Analyzer.scan(this, syms, source, msg -> ui.post(() -> progress.setText(msg)));
             ui.post(() -> {
                 if (!alive || !android.provider.Settings.canDrawOverlays(this)) return;
                 busy = false; go.setEnabled(true); go.setText(scanAll.isChecked() ? "Scan" : "Analyse");
@@ -296,8 +321,9 @@ public class BubbleService extends Service {
     void renderScan(List<Analyzer.Result> rs, int asked, String source) {
         resultBox.removeAllViews(); deadlineView = null; windowBar = null; deadline = 0;
         Theme.Dial dialView = (Theme.Dial) bubble; dialView.dir = 0; dialView.deadline = 0;
-        List<Analyzer.Result> hits = new ArrayList<>(); StringBuilder none = new StringBuilder(), failed = new StringBuilder();
+        List<Analyzer.Result> hits = new ArrayList<>(); StringBuilder none = new StringBuilder(), failed = new StringBuilder(), waiting = new StringBuilder();
         for (Analyzer.Result r : rs) {
+            if ("RATE_LOCAL".equals(r.errorCode)) { if (waiting.length() > 0) waiting.append(", "); waiting.append(r.symbol); continue; }
             if (!r.ok) { failed.append(r.symbol).append(": ").append(r.error).append('\n'); continue; }
             if (!r.call.call.equals("NO TRADE")) hits.add(r);
             else { if (none.length() > 0) none.append(", "); none.append(r.symbol); }
@@ -312,7 +338,7 @@ public class BubbleService extends Service {
             TextView pair = Theme.title(this, Markets.label(r.symbol), 16, TXT); row.addView(pair, new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(text("Open", 13, MUTED));
             row.setContentDescription(r.call.call + " " + r.symbol + ". Tap for the full call.");
-            row.setOnClickListener(v -> { symbol = r.symbol; otc = false; Prefs.setLastSymbol(this, r.symbol); refreshAsset("From the scan."); render(r, "scan"); });
+            row.setOnClickListener(v -> { symbol = r.symbol; otc = false; foreign = null; Prefs.setLastSymbol(this, r.symbol); refreshAsset("From the scan."); render(r, "scan"); });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(6); resultBox.addView(row, lp);
         }
         if (!hits.isEmpty()) {
@@ -322,7 +348,7 @@ public class BubbleService extends Service {
         }
         StringBuilder sb = new StringBuilder();
         if (none.length() > 0) sb.append("No trade: ").append(none).append(".\n");
-        if (asked < tradableCount()) sb.append("Checked ").append(asked).append(" pairs to stay inside the free plan's 8 a minute; a different one sits out each candle.\n");
+        if (waiting.length() > 0) sb.append("Sat out this candle to stay inside the free plan's 8 checks a minute: ").append(waiting).append(". A different pair sits out each candle.\n");
         if (hits.isEmpty()) sb.append("In testing, only about 5 or 6 entries came up per weekday across all 9 pairs, so most candles have none.\n");
         if (failed.length() > 0) sb.append(failed);
         TextView foot = text(sb.toString().trim(), 12, MUTED); foot.setPadding(0, dp(8), 0, 0); resultBox.addView(foot);
